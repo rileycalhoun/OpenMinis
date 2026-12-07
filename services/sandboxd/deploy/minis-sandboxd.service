@@ -1,0 +1,39 @@
+[Unit]
+Description=minis-sandboxd - remote execution backend for the Minis agent
+Documentation=https://github.com/rileycalhoun/OpenMinis
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sandboxd
+Group=sandboxd
+EnvironmentFile=/etc/minis-sandboxd/env
+ExecStart=/usr/local/bin/minis-sandboxd
+Restart=on-failure
+RestartSec=3
+
+# The daemon only needs its own tree and a shell. Everything else is denied so a
+# spawned command cannot touch the host or the openship containers.
+WorkingDirectory=/srv/minis
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/srv/minis
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+
+# A 2-core host shared with a mail server: cap the daemon's own footprint.
+CPUQuota=300%
+MemoryMax=3G
+TasksMax=512
+
+[Install]
+WantedBy=multi-user.target
