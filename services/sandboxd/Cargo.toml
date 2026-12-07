@@ -1,0 +1,25 @@
+[package]
+name = "minis-sandboxd"
+version = "0.1.0"
+edition = "2021"
+description = "Remote execution backend for the Minis agent (step 2 of the sandbox migration)"
+
+# The build host is Alpine with Cargo 1.83, which cannot parse edition2024
+# manifests. Every dependency below is either pinned to its last 2021-edition
+# release or constrained by the lockfile. Bump these together with the builder.
+[dependencies]
+axum = { version = "=0.7.9", features = ["ws"] }
+tokio = { version = "=1.41.1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "signal", "fs"] }
+hyper = "=1.5.1"
+hyper-util = "=0.1.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
