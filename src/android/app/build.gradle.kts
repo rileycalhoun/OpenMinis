@@ -517,7 +517,9 @@ tasks.withType<Test>().configureEach {
     // Without this a CI failure log says only "FAILED", which is useless when
     // diagnosing from another machine.
     testLogging {
-        events("failed")
+        // "started" costs a line per test and is what identifies a hanging
+        // test: the last one started is the one that never finished.
+        events("started", "failed")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.SHORT
         showStackTraces = false
     }

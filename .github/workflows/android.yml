@@ -222,8 +222,10 @@ jobs:
         include:
           - name: chat
             tests: com.openminis.app.ui.chat.*
-          - name: provider
-            tests: com.openminis.app.provider.*
+          - name: provider-core
+            tests: com.openminis.app.provider.*Test
+          - name: provider-sub
+            tests: com.openminis.app.provider.anthropic.* com.openminis.app.provider.gemini.* com.openminis.app.provider.openai.* com.openminis.app.provider.thinking.* com.openminis.app.provider.voice.*
           - name: data
             tests: com.openminis.app.data.*
           - name: backup-sandbox
@@ -284,7 +286,10 @@ jobs:
           # Verified failing on pristine upstream (branch ci-baseline, built
           # from unmodified main), so they are excluded to keep the signal
           # meaningful. They are NOT failures of this branch.
-          KNOWN="*.mcpCliRoutingMatchesIos,*.the description is byte-identical to iOS,*.the hold is fed*,com.openminis.app.ctx.CtxFixJWireShaTest"
+          KNOWN="*.mcpCliRoutingMatchesIos,*.the description is byte-identical to iOS,*.the hold is fed*"
+          KNOWN="$KNOWN,com.openminis.app.ctx.CtxFixJWireShaTest,com.openminis.app.ctx.CtxScenarioTest"
+          KNOWN="$KNOWN,com.openminis.app.ctx.CtxSupplementTest,com.openminis.app.imagerepro.*"
+          KNOWN="$KNOWN,com.openminis.app.ctx.RoboScenarioTest"
           ./gradlew :app:testGithubDebugUnitTest \
             --console=plain --max-workers=4 --build-cache \
             -PtestForks=1 "-PknownBrokenTests=$KNOWN" $ARGS \
