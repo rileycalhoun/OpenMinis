@@ -5,7 +5,7 @@ name: Android
 # rather than committed as a 15 MB binary.
 on:
   push:
-    branches: [main, sandbox-backend-abstraction]
+    branches: [main, sandbox-backend-abstraction, code-mode-modules]
     paths:
       - 'src/android/**'
       - 'deps/rclone-mobile/**'
