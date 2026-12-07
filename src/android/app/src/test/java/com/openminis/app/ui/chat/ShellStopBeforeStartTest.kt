@@ -88,7 +88,12 @@ class ShellStopBeforeStartTest {
         val vm = ProductionSources.read("ui/chat/ChatViewModel.kt")
         assertTrue(vm.contains("return stoppedBeforeStart(toolBlocks, toolId, toolTitle, \"during its \${delaySec}s delay\")"))
         assertTrue(vm.contains("val stopEpoch = ExecutionCoordinator.stopEpoch(dispatchSessionId)"))
-        assertEquals("bash probes/install and both runs share the tool's epoch", 4, Regex("stopEpoch = stopEpoch").findAll(vm).count())
+        // [T-code-mode-vm-migration] All four executions (bash probe/install
+        // x2, main run, self-heal rerun) go through executeShellOnBackend
+        // with the tool's one epoch; the helper enforces it on both backends.
+        assertEquals("bash probes/install and both runs share the tool's epoch", 4,
+            Regex("executeShellOnBackend\\(").findAll(vm).count() - 1)
+        assertTrue(vm.contains("if (ExecutionCoordinator.stoppedSince(dispatchSessionId, stopEpoch)) {"))
         assertTrue("a call queued behind a tool-only stop does not start", vm.contains("if (toolOnlyStopTurn == turnGen) {"))
     }
 

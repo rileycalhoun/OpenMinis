@@ -166,7 +166,11 @@ class StopChoiceTest {
         val gate = cancel.substringAfter("if (!keepBackground) {").substringBefore("\n        }")
         assertTrue(gate.contains("muteDelegationResults") && gate.contains("dropQueuedDelegations") && gate.contains("cancelAll"))
         assertTrue(cancel.contains("ExecutionCoordinator.interruptForegroundCommands(activeSessionId)"))
-        assertTrue("Stop All still clears the whole pool", cancel.contains("ExecutionCoordinator.stopCurrentCommand(activeSessionId)"))
+        // [T-code-mode-vm-migration] Stop All goes through the backend-aware
+        // helper, which still clears the whole local pool (and cancels on
+        // the VM when remote).
+        assertTrue("Stop All still clears the whole pool", cancel.contains("stopShellOnBackend(activeSessionId)"))
+        assertTrue(vm.contains("ExecutionCoordinator.stopCurrentCommand(sessionId)"))
     }
 
     @Test fun `the loop routes every tool call through the interrupts and ends at the boundary`() {
