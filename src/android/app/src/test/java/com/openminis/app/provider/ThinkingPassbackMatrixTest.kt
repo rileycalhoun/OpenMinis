@@ -146,7 +146,7 @@ class ThinkingPassbackMatrixTest {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun captureAnthropic(m: LLMModel, level: ThinkingLevel, history: List<LLMMessage> = history()): JSONObject {
@@ -172,7 +172,7 @@ class ThinkingPassbackMatrixTest {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun captureGemini(m: LLMModel, level: ThinkingLevel, history: List<LLMMessage>): JSONObject {
@@ -198,7 +198,7 @@ class ThinkingPassbackMatrixTest {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun messages(body: JSONObject): JSONArray = body.getJSONArray("messages")
@@ -499,4 +499,10 @@ class ThinkingPassbackMatrixTest {
         assertTrue(body.getJSONObject("extra_body").getBoolean("enable_thinking"))
         assertFalse(body.has("reasoning"))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }
