@@ -24,6 +24,8 @@ import kotlin.coroutines.resume
  * Wire format is documented in minis-sandboxd/README.md: one JSON text frame
  * out, `started`/`stdout`/`stderr` events back, exactly one `exit`.
  *
+ * Measuring note: this line exists to time an incremental compile.
+ *
  * **Not the active backend yet.** Selecting this makes commands run on the VM
  * and nothing else: the 53 `/var/minis` call sites and the native offload
  * handlers still resolve paths through the on-device PRoot mount, so those
