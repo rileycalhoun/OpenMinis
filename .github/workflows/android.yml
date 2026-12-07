@@ -116,11 +116,11 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  build:
-    name: compile + test
+  compile:
+    name: type-check
     needs: rclone-aar
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -134,7 +134,6 @@ jobs:
       - name: Install SDK pieces
         run: |
           set -euo pipefail
-          # cmdline-tools may be versioned ("latest" or e.g. "11.0"), so resolve it.
           SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
           test -n "$SDKMANAGER" || { echo "::error::no sdkmanager under $ANDROID_HOME"; exit 1; }
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
@@ -143,8 +142,8 @@ jobs:
             "platforms;android-$COMPILE_SDK" \
             "build-tools;$BUILD_TOOLS"
 
-      # The app depends on app/libs/rclone.aar, which is intentionally not in
-      # git (a 15 MB binary does not belong in a repo).
+      # app/libs/rclone.aar is intentionally not in git (a 15 MB binary does not
+      # belong in a repo); it comes from the AAR job.
       - uses: actions/download-artifact@v4
         with:
           name: rclone-aar
@@ -152,34 +151,89 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          # Only main-branch runs may write the cache; PR runs read it, so a
-          # pull request cannot poison the cache other builds consume.
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
-      - name: Type-check
+      # The fast signal: does the code compile. Kept separate from tests, which
+      # take far longer and used to cancel this job by exhausting its budget.
+      - name: Compile Kotlin
         working-directory: src/android
         run: ./gradlew :app:compileGithubDebugKotlin --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
 
-      - name: Unit tests
-        working-directory: src/android
-        run: ./gradlew :app:testGithubDebugUnitTest --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
-
-      - name: Assemble
+  assemble:
+    name: apk
+    needs: compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install SDK pieces
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "ndk;$NDK_VERSION" \
+            "platforms;android-$COMPILE_SDK" \
+            "build-tools;$BUILD_TOOLS"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rclone-aar
+          path: src/android/app/libs
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Assemble debug APK
         working-directory: src/android
         run: ./gradlew :app:assembleGithubDebug --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: openminis-github-debug
           path: src/android/app/build/outputs/apk/github/debug/*.apk
           retention-days: 7
           if-no-files-found: error
 
-      - name: Test report (on failure)
-        if: failure()
+  test:
+    name: unit tests
+    needs: compile
+    runs-on: ubuntu-latest
+    # Deliberately generous and independent: a slow suite must not cancel the
+    # jobs that tell you whether the code builds.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install SDK pieces
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-$COMPILE_SDK" "build-tools;$BUILD_TOOLS"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rclone-aar
+          path: src/android/app/libs
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Run unit tests
+        working-directory: src/android
+        run: ./gradlew :app:testGithubDebugUnitTest --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
+      - name: Test report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-report
           path: src/android/app/build/reports/tests/
           retention-days: 7
+          if-no-files-found: ignore
