@@ -1,0 +1,171 @@
+name: Android
+
+# Build + unit-test the Android app. No secrets are used anywhere: the debug
+# flavour needs none, and rclone.aar is rebuilt from source in this workflow
+# rather than committed as a 15 MB binary.
+on:
+  push:
+    branches: [main, sandbox-backend-abstraction]
+    paths:
+      - 'src/android/**'
+      - 'deps/rclone-mobile/**'
+      - 'deps/build_rclone_android.sh'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'src/android/**'
+      - 'deps/rclone-mobile/**'
+      - 'deps/build_rclone_android.sh'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+# Least privilege. A build has no business writing to the repo, and this is what
+# keeps a compromised dependency from pushing.
+permissions:
+  contents: read
+
+# Superseded runs are wasted CPU; cancel them.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned so a runner image bump cannot silently change the toolchain.
+  NDK_VERSION: '27.0.12077973'
+  COMPILE_SDK: '36'
+  BUILD_TOOLS: '34.0.0'
+
+jobs:
+  rclone-aar:
+    name: rclone.aar
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps to reach.
+          persist-credentials: false
+
+      # Keyed on the binding source, so only a change there rebuilds it. A hit
+      # is instant; a miss costs ~5 minutes.
+      - name: Restore cached AAR
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: deps/build/rclone/rclone.aar
+          key: rclone-aar-${{ hashFiles('deps/rclone-mobile/go.mod', 'deps/rclone-mobile/go.sum', 'deps/build_rclone_android.sh') }}
+
+      - uses: actions/setup-java@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-go@v5
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          # x/mobile@latest requires >= 1.26.
+          go-version: '1.26'
+          cache-dependency-path: deps/rclone-mobile/go.sum
+
+      - uses: android-actions/setup-android@v3
+        if: steps.cache.outputs.cache-hit != 'true'
+
+      - name: Install SDK pieces for gomobile
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sdkmanager --install \
+            "ndk;$NDK_VERSION" \
+            "platforms;android-24" \
+            "platforms;android-$COMPILE_SDK"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Build AAR
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          gomobile init
+          mkdir -p deps/build/rclone
+          bash deps/build_rclone_android.sh
+
+      - name: Verify AAR
+        run: |
+          set -euo pipefail
+          test -s deps/build/rclone/rclone.aar || { echo "::error::rclone.aar missing or empty"; exit 1; }
+          unzip -l deps/build/rclone/rclone.aar | tail -n 3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rclone-aar
+          path: deps/build/rclone/rclone.aar
+          # Build output, not a release asset: keep the window short.
+          retention-days: 7
+          if-no-files-found: error
+
+  build:
+    name: compile + test
+    needs: rclone-aar
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK pieces
+        run: |
+          sdkmanager --install \
+            "ndk;$NDK_VERSION" \
+            "platforms;android-$COMPILE_SDK" \
+            "build-tools;$BUILD_TOOLS"
+
+      # The app depends on app/libs/rclone.aar, which is intentionally not in
+      # git (a 15 MB binary does not belong in a repo).
+      - uses: actions/download-artifact@v4
+        with:
+          name: rclone-aar
+          path: src/android/app/libs
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # Only main-branch runs may write the cache; PR runs read it, so a
+          # pull request cannot poison the cache other builds consume.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Type-check
+        working-directory: src/android
+        run: ./gradlew :app:compileGithubDebugKotlin --console=plain
+
+      - name: Unit tests
+        working-directory: src/android
+        run: ./gradlew :app:testGithubDebugUnitTest --console=plain
+
+      - name: Assemble
+        working-directory: src/android
+        run: ./gradlew :app:assembleGithubDebug --console=plain
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: openminis-github-debug
+          path: src/android/app/build/outputs/apk/github/debug/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Test report (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: src/android/app/build/reports/tests/
+          retention-days: 7
