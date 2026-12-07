@@ -265,7 +265,12 @@ class RemoteSandboxBackend(
             .header("Authorization", "Bearer $token")
             .post(body)
             .build()
-        runCatching { httpClient.newCall(req).execute().close() }
+        // Async: cancel() is called from the Stop button on the main thread,
+        // where a blocking execute() would throw NetworkOnMainThreadException.
+        httpClient.newCall(req).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) = Unit
+            override fun onResponse(call: okhttp3.Call, response: Response) = response.close()
+        })
     }
 
     private fun wsBase(sessionId: String) = "ws://$baseUrl/v1/session/${enc(sessionId)}"

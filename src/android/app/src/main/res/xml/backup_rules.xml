@@ -21,4 +21,6 @@
     <exclude domain="sharedpref" path="backup_rclone_secrets_plain_fallback.xml" />
     <exclude domain="sharedpref" path="minis_network_secrets.xml" />
     <exclude domain="sharedpref" path="minis_network_secrets_plain_fallback.xml" />
+    <exclude domain="sharedpref" path="vm_connection.xml" />
+    <exclude domain="sharedpref" path="vm_connection_plain_fallback.xml" />
 </full-backup-content>
