@@ -116,11 +116,11 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  compile:
-    name: type-check
+  build:
+    name: build apk
     needs: rclone-aar
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -137,10 +137,10 @@ jobs:
           SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
           test -n "$SDKMANAGER" || { echo "::error::no sdkmanager under $ANDROID_HOME"; exit 1; }
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --install \
-            "ndk;$NDK_VERSION" \
-            "platforms;android-$COMPILE_SDK" \
-            "build-tools;$BUILD_TOOLS"
+          # Only the NDK is genuinely missing from the runner image; requesting
+          # an already-installed package costs a network round trip.
+          "$SDKMANAGER" --install "ndk;$NDK_VERSION" \
+            "platforms;android-$COMPILE_SDK" "build-tools;$BUILD_TOOLS"
 
       # app/libs/rclone.aar is intentionally not in git (a 15 MB binary does not
       # belong in a repo); it comes from the AAR job.
@@ -151,46 +151,24 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          # PRs read the cache, pushes write it. Read-only on every non-main ref
+          # meant this branch never warmed its own cache, so every run paid the
+          # full 4 minutes of compilation.
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
-      # The fast signal: does the code compile. Kept separate from tests, which
-      # take far longer and used to cancel this job by exhausting its budget.
-      - name: Compile Kotlin
+      # One invocation, not compile-then-assemble: two Gradle runs pay the
+      # configuration phase twice and, worse, the earlier split had the APK job
+      # recompile everything on a fresh runner (measured: 424 s).
+      - name: Build debug APK
         working-directory: src/android
-        run: ./gradlew :app:compileGithubDebugKotlin --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
-
-  assemble:
-    name: apk
-    needs: compile
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Install SDK pieces
         run: |
-          set -euo pipefail
-          SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
-          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --install \
-            "ndk;$NDK_VERSION" \
-            "platforms;android-$COMPILE_SDK" \
-            "build-tools;$BUILD_TOOLS"
-      - uses: actions/download-artifact@v4
-        with:
-          name: rclone-aar
-          path: src/android/app/libs
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
-      - name: Assemble debug APK
-        working-directory: src/android
-        run: ./gradlew :app:assembleGithubDebug --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
+          ./gradlew :app:assembleGithubDebug \
+            --console=plain --max-workers=4 --build-cache \
+            -Dorg.gradle.caching=true \
+            -Dorg.gradle.vfs.watch=true \
+            "-Dorg.gradle.jvmargs=$JVM_ARGS" \
+            "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
+
       - uses: actions/upload-artifact@v4
         with:
           name: openminis-github-debug
@@ -200,10 +178,10 @@ jobs:
 
   test:
     name: unit tests
-    needs: compile
+    needs: rclone-aar
     runs-on: ubuntu-latest
-    # Deliberately generous and independent: a slow suite must not cancel the
-    # jobs that tell you whether the code builds.
+    # Independent of the build job: this suite is slow (35+ min and unfinished
+    # at the last measurement) and must not be able to cancel the build.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -225,10 +203,15 @@ jobs:
           path: src/android/app/libs
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
       - name: Run unit tests
         working-directory: src/android
-        run: ./gradlew :app:testGithubDebugUnitTest --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
+        run: |
+          ./gradlew :app:testGithubDebugUnitTest \
+            --console=plain --max-workers=4 --build-cache \
+            -Dorg.gradle.caching=true \
+            "-Dorg.gradle.jvmargs=$JVM_ARGS" \
+            "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
       - name: Test report
         if: always()
         uses: actions/upload-artifact@v4
