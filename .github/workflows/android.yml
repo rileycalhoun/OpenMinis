@@ -321,6 +321,35 @@ jobs:
             "-Dorg.gradle.jvmargs=$JVM_ARGS" \
             "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
 
+      # The raw job log is long enough that the failing test names get scrolled
+      # out of reach when read through an API. The JUnit XML is the truth; put a
+      # compact version where it is cheap to read.
+      - name: Failure summary
+        if: always()
+        run: |
+          python3 - <<'PYEOF' >> "$GITHUB_STEP_SUMMARY"
+          import glob, xml.etree.ElementTree as ET
+          rows = []
+          for f in glob.glob("src/android/app/build/test-results/testGithubDebugUnitTest/*.xml"):
+              try:
+                  root = ET.parse(f).getroot()
+              except Exception:
+                  continue
+              for tc in root.iter("testcase"):
+                  for fail in tc.findall("failure") + tc.findall("error"):
+                      msg = (fail.get("message") or "").strip().replace("\n", " ")[:180]
+                      rows.append(f"| `{tc.get('classname')}` | `{tc.get('name')}` | {msg} |")
+          if rows:
+              print("### Failing tests")
+              print("| class | test | message |")
+              print("|---|---|---|")
+              print("\n".join(rows[:80]))
+              if len(rows) > 80:
+                  print(f"\n({len(rows) - 80} more)")
+          else:
+              print("### No failing tests")
+          PYEOF
+
       - name: Test report
         if: always()
         uses: actions/upload-artifact@v4
