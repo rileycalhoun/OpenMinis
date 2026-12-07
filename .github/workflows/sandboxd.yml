@@ -1,0 +1,64 @@
+name: sandboxd
+
+# Checks for the remote execution service. Separate from the Android workflow
+# so a Rust change never spends five minutes building an APK, and vice versa.
+on:
+  push:
+    branches: [main, sandbox-backend-abstraction]
+    paths:
+      - 'services/sandboxd/**'
+      - '.github/workflows/sandboxd.yml'
+  pull_request:
+    paths:
+      - 'services/sandboxd/**'
+      - '.github/workflows/sandboxd.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandboxd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: fmt + clippy + test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: services/sandboxd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The service only needs to read its own sources.
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/sandboxd
+
+      # Formatting and lints are gates, not suggestions: this binary runs as an
+      # unprivileged user on a production host, and a warning that stays is a
+      # warning nobody reads.
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+      # The deployed artifact is x86_64-musl; building it here proves the
+      # release profile and the linker settings still work before a deploy.
+      - name: Release build (musl)
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --target x86_64-unknown-linux-musl
+          file target/x86_64-unknown-linux-musl/release/minis-sandboxd
