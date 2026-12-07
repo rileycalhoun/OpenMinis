@@ -116,7 +116,12 @@ class ModelListRefreshTest {
     @Test
     fun `refresh returns an outcome and the Refresh row and the RPC show it`() {
         val repo = ProductionSources.read("data/repository/ProviderRepository.kt")
-        assertTrue(repo.contains("): ModelRefreshOutcome {"))
+        // refreshModels was refactored to an expression body, so the return
+        // type is followed by "=" rather than "{" — the assertion outlived the
+        // refactor and failed on pristine upstream too. Assert the contract
+        // (returns ModelRefreshOutcome) not the body style.
+        assertTrue("refreshModels returns a ModelRefreshOutcome",
+            repo.contains("): ModelRefreshOutcome ="))
         assertTrue("the openAI branch uses the detailed fetch",
             repo.contains("OpenAIModelsApi.fetchModelsDetailed(apiKey, baseURL, customUserAgent = instance.customUserAgent,"))
         assertTrue(repo.contains("reportVendorError(\"the provider returned no models\")"))
