@@ -271,7 +271,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ runner.os }}-${{ hashFiles('src/android/app/build.gradle.kts') }}
+          # Keyed on the Robolectric version, NOT on build.gradle.kts: hashing
+          # the build file meant any Gradle edit invalidated the cache and every
+          # shard re-downloaded android-all, which intermittently failed with
+          # "AssertionError at MavenArtifactFetcher".
+          key: robolectric-${{ runner.os }}-4.17
 
       - uses: gradle/actions/setup-gradle@v4
         with:

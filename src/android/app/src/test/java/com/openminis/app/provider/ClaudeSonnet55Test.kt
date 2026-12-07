@@ -20,6 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /**
  * [T-anthropic-sonnet55] Claude Sonnet 5.5 (`claude-sonnet-5-5`), CLIProxyAPI
@@ -119,7 +120,12 @@ class ClaudeSonnet55Test {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        // takeRequest() with no timeout blocks forever when the provider sends
+        // nothing, which is how this suite hung CI: 62 tests ran, then the job
+        // sat for 20 minutes. A bounded wait turns that into a real failure.
+        val request = server.takeRequest(10, TimeUnit.SECONDS)
+            ?: error("provider sent no request within 10s (${model.id}, $level)")
+        return JSONObject(request.body.readUtf8())
     }
 
     @Test
