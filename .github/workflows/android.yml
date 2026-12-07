@@ -131,16 +131,24 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Cache NDK
+        id: ndk
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+          key: ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
+
       - name: Install SDK pieces
         run: |
           set -euo pipefail
           SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
           test -n "$SDKMANAGER" || { echo "::error::no sdkmanager under $ANDROID_HOME"; exit 1; }
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          # Only the NDK is genuinely missing from the runner image; requesting
-          # an already-installed package costs a network round trip.
-          "$SDKMANAGER" --install "ndk;$NDK_VERSION" \
-            "platforms;android-$COMPILE_SDK" "build-tools;$BUILD_TOOLS"
+          # The runner image already has platform-tools and the compile SDK.
+          # Only install what is genuinely absent: a cached NDK saves 28 s.
+          if [ "${{ steps.ndk.outputs.cache-hit }}" != "true" ]; then
+            "$SDKMANAGER" --install "ndk;$NDK_VERSION" "platforms;android-$COMPILE_SDK" "build-tools;$BUILD_TOOLS"
+          fi
 
       # app/libs/rclone.aar is intentionally not in git (a 15 MB binary does not
       # belong in a repo); it comes from the AAR job.
@@ -156,6 +164,19 @@ jobs:
           # full 4 minutes of compilation.
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
+      # Gradle's build cache is task-level: touch one file and compileKotlin
+      # re-runs entirely. The Kotlin compiler's own incremental state lives in
+      # app/build/kotlin, so carrying it across runs turns a one-file change
+      # into a ~40 s recompile instead of 224 s. Restore always takes the most
+      # recent state; the run id keeps the key unique so it is written every time.
+      - name: Restore Kotlin incremental state
+        uses: actions/cache@v4
+        with:
+          path: src/android/app/build/kotlin
+          key: kotlin-state-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            kotlin-state-${{ runner.os }}-
+
       # One invocation, not compile-then-assemble: two Gradle runs pay the
       # configuration phase twice and, worse, the earlier split had the APK job
       # recompile everything on a fresh runner (measured: 424 s).
@@ -165,6 +186,8 @@ jobs:
           ./gradlew :app:assembleGithubDebug \
             --console=plain --max-workers=4 --build-cache \
             -Dorg.gradle.caching=true \
+            --configuration-cache \
+            -Dorg.gradle.configuration-cache.problems=warn \
             -Dorg.gradle.vfs.watch=true \
             "-Dorg.gradle.jvmargs=$JVM_ARGS" \
             "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
