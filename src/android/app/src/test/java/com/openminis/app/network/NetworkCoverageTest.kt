@@ -55,7 +55,7 @@ class NetworkCoverageTest {
             assertEquals(200, r.code)
             assertEquals("hello", r.text())
         }
-        val req = server.takeRequest()
+        val req = _req(server)
         assertEquals("POST", req.method)
         assertEquals("/a", req.path)
         assertEquals("Bearer t", req.getHeader("Authorization"))
@@ -95,8 +95,8 @@ class NetworkCoverageTest {
             assertEquals(200, r.code)
             assertEquals("via entry", r.text())
         }
-        server.takeRequest() // the 407 round
-        val req = server.takeRequest()
+        _req(server) // the 407 round
+        val req = _req(server)
         assertEquals("GET http://example.invalid/skill.md HTTP/1.1", req.requestLine)
         assertEquals(Credentials.basic(NetworkHttp.DEFAULT_TAG, "pw"), req.getHeader("Proxy-Authorization"))
         assertEquals("a=b", req.getHeader("Cookie"))
@@ -214,4 +214,10 @@ class NetworkCoverageTest {
         val unknown = found - routed - directByDecision
         assertTrue("HTTP clients without a Settings > Network decision: $unknown", unknown.isEmpty())
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

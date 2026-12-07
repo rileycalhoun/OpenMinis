@@ -67,7 +67,7 @@ class ClaudeCliMimicryHeadersTest {
             .build()
         OkHttpClient().newCall(request).execute().close()
 
-        val recorded = server.takeRequest()
+        val recorded = _req(server)
         assertEquals(11, expected.size)
         for ((name, value) in expected) {
             assertEquals("header $name", value, recorded.getHeader(name))
@@ -87,7 +87,7 @@ class ClaudeCliMimicryHeadersTest {
             .build()
         OkHttpClient().newCall(request).execute().close()
 
-        assertNull(server.takeRequest().getHeader("anthropic-beta"))
+        assertNull(_req(server).getHeader("anthropic-beta"))
     }
 
     @Test
@@ -101,7 +101,7 @@ class ClaudeCliMimicryHeadersTest {
             .build()
         OkHttpClient().newCall(request).execute().close()
 
-        val recorded = server.takeRequest()
+        val recorded = _req(server)
         for ((name, value) in ClaudeCliMimicryHeaders.ALL) {
             assertEquals("declared header $name", value, recorded.getHeader(name))
         }
@@ -158,4 +158,10 @@ class ClaudeCliMimicryHeadersTest {
             )
         }
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }
