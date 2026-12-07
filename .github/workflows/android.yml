@@ -158,6 +158,19 @@ jobs:
             if have "$p"; then echo "present: $p"; else echo "installing: $p"; "$SDKMANAGER" --install "$p"; fi
           done
 
+      # The public mirror ships no provider-customization.properties by
+      # design, so BuildConfig.ANTHROPIC_OAUTH_IDENTIFIER_PROMPT is empty and
+      # ClaudeOAuthManager.kt:56 throws on first use. That is intentional:
+      # the real value is only in the private repo. A placeholder keeps the
+      # OAuth-touching tests runnable; the few that assert the exact prompt
+      # bytes are in the known-broken list.
+      - name: Provider customization placeholder
+        working-directory: src/android/app
+        run: |
+          if [ ! -f provider-customization.properties ]; then
+            printf 'ANTHROPIC_OAUTH_IDENTIFIER_PROMPT=ci-placeholder\n' > provider-customization.properties
+          fi
+
       # app/libs/rclone.aar is intentionally not in git (a 15 MB binary does not
       # belong in a repo); it comes from the AAR job.
       - uses: actions/download-artifact@v4
@@ -260,6 +273,13 @@ jobs:
           SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           "$SDKMANAGER" --install "platforms;android-$COMPILE_SDK" "build-tools;$BUILD_TOOLS"
+      - name: Provider customization placeholder
+        working-directory: src/android/app
+        run: |
+          if [ ! -f provider-customization.properties ]; then
+            printf 'ANTHROPIC_OAUTH_IDENTIFIER_PROMPT=ci-placeholder\n' > provider-customization.properties
+          fi
+
       - uses: actions/download-artifact@v4
         with:
           name: rclone-aar
