@@ -208,12 +208,40 @@ jobs:
           if-no-files-found: error
 
   test:
-    name: unit tests
+    name: tests (${{ matrix.name }})
     needs: rclone-aar
     runs-on: ubuntu-latest
-    # Independent of the build job: this suite is slow (35+ min and unfinished
-    # at the last measurement) and must not be able to cancel the build.
-    timeout-minutes: 60
+    # Sharded: 708 test classes serial took over 20 minutes and never finished,
+    # so the suite is split by package across parallel runners. Each shard has
+    # its own ceiling, which also makes a hanging test identifiable instead of
+    # one job silently eating the whole budget.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: chat
+            tests: com.openminis.app.ui.chat.*
+          - name: provider-data
+            tests: com.openminis.app.provider.* com.openminis.app.data.*
+          - name: backup-sandbox
+            tests: com.openminis.app.backup.* com.openminis.app.sandbox.*
+          - name: agent-speech
+            tests: com.openminis.app.agent.* com.openminis.app.speech.* com.openminis.app.service.* com.openminis.app.scheduled.*
+          - name: platform
+            tests: com.openminis.app.auth.* com.openminis.app.network.* com.openminis.app.browser.* com.openminis.app.config.* com.openminis.app.tools.* com.openminis.app.quota.* com.openminis.app.mcp.*
+          - name: rest
+            tests: >-
+              com.openminis.app.ui.settings.* com.openminis.app.ui.sessions.*
+              com.openminis.app.ui.components.* com.openminis.app.ui.sandbox.*
+              com.openminis.app.ui.markdown.* com.openminis.app.ui.terminal.*
+              com.openminis.app.ui.navigation.* com.openminis.app.ui.webview.*
+              com.openminis.app.ui.theme.* com.openminis.app.ui.onboarding.*
+              com.openminis.app.ui.browser.* com.openminis.app.imagerepro.*
+              com.openminis.app.diagnostics.* com.openminis.app.ctx.*
+              com.openminis.app.share.* com.openminis.app.crash.*
+              com.openminis.app.offload.* com.openminis.app.notification.*
+              com.openminis.app.logging.* com.openminis.app.debug.*
     steps:
       - uses: actions/checkout@v4
         with:
@@ -232,8 +260,9 @@ jobs:
         with:
           name: rclone-aar
           path: src/android/app/libs
-      # Robolectric downloads an android-all jar (~100 MB) per SDK level it is
-      # asked for, into ~/.m2, which setup-gradle does not cache.
+
+      # Robolectric downloads an android-all jar (~100 MB) per SDK level into
+      # ~/.m2, which setup-gradle does not cache. Saves it on every shard.
       - name: Cache Robolectric jars
         uses: actions/cache@v4
         with:
@@ -243,20 +272,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
-      - name: Run unit tests
+
+      - name: Run shard
         working-directory: src/android
         run: |
+          set -euo pipefail
+          ARGS=""
+          for t in ${{ matrix.tests }}; do ARGS="$ARGS --tests $t"; done
           ./gradlew :app:testGithubDebugUnitTest \
             --console=plain --max-workers=4 --build-cache \
-            -PtestForks=4 \
+            -PtestForks=2 $ARGS \
             -Dorg.gradle.caching=true \
             "-Dorg.gradle.jvmargs=$JVM_ARGS" \
             "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
+
       - name: Test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-report
+          name: test-report-${{ matrix.name }}
           path: src/android/app/build/reports/tests/
           retention-days: 7
           if-no-files-found: ignore
