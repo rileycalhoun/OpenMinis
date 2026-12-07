@@ -3,16 +3,20 @@ package com.openminis.app.codemode
 /**
  * First connector: GitHub, exposed to agent code as `minis:connectors/github`.
  *
- * Nango (the integration platform handling OAuth, token refresh and the API
+ * The integration platform behind it (managed OAuth, token refresh, API
  * proxy) is an implementation detail behind the host bridge and is not
- * exposed to agent code. Dispatch path:
+ * exposed to agent code. Backend locked in 2026-12-07: Pipedream Connect
+ * (managed auth with official OAuth clients, API proxy, remote MCP; free
+ * dev tier for solo use). Riley requires managed OAuth and ruled out
+ * bring-your-own-OAuth-app platforms. Dispatch path:
  *
  *   code mode -> host bridge -> VM-side connector service
- *     (holds the Nango secret key + connection id) -> Nango proxy -> GitHub
+ *     (holds the Pipedream client credentials) -> Pipedream Connect
+ *     proxy/actions -> GitHub
  *
- * The Nango secret must not live in the Android app or the sandbox; only the
- * VM-side connector service holds it. Definition only for now — real dispatch
- * lands with the connector service.
+ * Provider credentials must not live in the Android app or the sandbox; only
+ * the VM-side connector service holds them. Definition only for now — real
+ * dispatch lands with the connector service.
  */
 object GithubConnectorModule {
 

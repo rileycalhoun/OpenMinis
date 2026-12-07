@@ -47,23 +47,28 @@ host-side even if generated code asks for them.
 Definitions only for now — real dispatch lands with the QuickJS integration;
 `FakeHostBridge` stands in for tests.
 
-## First connector: GitHub via Nango
+## First connector: GitHub (managed OAuth)
 
 `minis:connectors/github` (`GithubConnectorModule`) is the first connector:
 repos/issues/pulls reads, issue/comment/pull-request writes classified WRITE
-for approval gating. It is backed by Nango, which handles OAuth, token
-refresh and the API proxy — but Nango is an implementation detail behind the
-host bridge and is not exposed to agent code; the specifier stays
-`minis:connectors/github` regardless of the platform behind it.
+for approval gating. The module definition is provider-agnostic: whichever
+integration platform backs it (managed OAuth, token refresh, API proxy) is an
+implementation detail behind the host bridge and is not exposed to agent
+code; the specifier stays `minis:connectors/github`. Riley requires managed
+OAuth (no registering his own OAuth apps), which rules out
+bring-your-own-OAuth-app platforms. Backend locked in 2026-12-07: Pipedream Connect (managed auth with
+official OAuth clients, API proxy, remote MCP; free dev tier for solo use).
 
 Dispatch path:
 
 ```
-code mode -> host bridge -> VM-side connector service -> Nango proxy -> GitHub
+code mode -> host bridge -> VM-side connector service
+  (holds the Pipedream client credentials)
+  -> Pipedream Connect proxy/actions -> GitHub
 ```
 
-The VM-side connector service holds the Nango secret key and connection id.
-The Nango secret must not live in the Android app or the sandbox.
+Provider credentials must not live in the Android app or the sandbox; only
+the VM-side connector service holds them.
 
 ## Still to come (real QuickJS integration)
 
