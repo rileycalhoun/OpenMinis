@@ -64,7 +64,7 @@ class ProviderEntryRulesTest {
         server.enqueue(MockResponse().setBody("""{"data":[{"b64_json":"$pngB64"}]}"""))
         // Parsing the image needs Android APIs; the request has gone out by then.
         runCatching { provider().generateImage("a cat") }
-        assertRules(server.takeRequest(), derived = "image")
+        assertRules(_req(server), derived = "image")
     }
 
     @Test
@@ -72,7 +72,7 @@ class ProviderEntryRulesTest {
         server.enqueue(MockResponse().setBody("""{"data":[{"b64_json":"$pngB64"}]}"""))
         val png = java.util.Base64.getDecoder().decode(pngB64)
         runCatching { provider().editImage("make it blue", listOf(LLMMessage.ImagePart(png, "image/png"))) }
-        assertRules(server.takeRequest(), derived = null)
+        assertRules(_req(server), derived = null)
     }
 
     @Test
@@ -83,7 +83,7 @@ class ProviderEntryRulesTest {
             headers = mapOf("X-User-Header" to "from-caller"),
             bodyObject = JSONObject().put("model", "m").put("messages", org.json.JSONArray()),
         )
-        val r = server.takeRequest()
+        val r = _req(server)
         assertEquals("caller headers are applied last", "from-caller", r.getHeader("X-User-Header"))
         assertEquals("RelayUA/1.0", r.getHeader("User-Agent"))
         assertEquals("chat", r.getHeader("X-Derived"))
@@ -97,7 +97,7 @@ class ProviderEntryRulesTest {
             ),
         )
         provider().sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "hi")), null, 16)
-        assertRules(server.takeRequest(), derived = "chat")
+        assertRules(_req(server), derived = "chat")
     }
 
     @Test
@@ -107,7 +107,7 @@ class ProviderEntryRulesTest {
             apiKey = "k", model = LLMModel.gpt4oMini, basePath = server.url("/v1").toString().trimEnd('/'),
             extraHeaders = mapOf("User-Agent" to "GitHubCopilotChat/0.30"),
         ).let { p -> runCatching { p.generateImage("x") } }
-        assertEquals("GitHubCopilotChat/0.30", server.takeRequest().getHeader("User-Agent"))
+        assertEquals("GitHubCopilotChat/0.30", _req(server).getHeader("User-Agent"))
     }
 
     // ── source scans: no endpoint and no entry can skip the rules ──────────
@@ -180,4 +180,10 @@ class ProviderEntryRulesTest {
         val voice = ProductionSources.read("provider/voice/VoiceProvider.kt")
         assertTrue(voice.contains("Companion.httpClient.newBuilder().addInterceptor"))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

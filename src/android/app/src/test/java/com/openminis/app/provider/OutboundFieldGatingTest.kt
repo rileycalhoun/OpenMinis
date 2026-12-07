@@ -95,7 +95,7 @@ class OutboundFieldGatingTest {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun captureAnthropic(m: LLMModel, level: ThinkingLevel): JSONObject {
@@ -121,7 +121,7 @@ class OutboundFieldGatingTest {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     // ============================================================ prompt_cache_key
@@ -274,4 +274,10 @@ class OutboundFieldGatingTest {
         assertEquals(4096, plain.getInt("max_completion_tokens"))
         assertFalse(plain.has("max_tokens"))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }
