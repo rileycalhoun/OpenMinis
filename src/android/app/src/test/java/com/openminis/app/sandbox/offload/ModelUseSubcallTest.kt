@@ -215,7 +215,7 @@ class ModelUseSubcallTest {
                 .setBody("""{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}"""),
         )
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "say hello")), "Be brief", 512, thinkingLevel = ThinkingLevel.HIGH)
-        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val body = JSONObject(_req(server).body.readUtf8())
         val config = body.getJSONObject("generationConfig")
         assertFalse("TTS models reject thinkingConfig: $body", config.has("thinkingConfig"))
         assertFalse("TTS models reject systemInstruction: $body", body.has("systemInstruction"))
@@ -238,4 +238,10 @@ class ModelUseSubcallTest {
         assertTrue("TTS routing must stay documented as the audio/speech endpoint", src.contains("/v1/audio/speech"))
         assertTrue(src.contains("modality_not_supported"))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

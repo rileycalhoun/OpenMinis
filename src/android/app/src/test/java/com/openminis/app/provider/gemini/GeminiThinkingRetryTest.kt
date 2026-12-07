@@ -53,7 +53,7 @@ class GeminiThinkingRetryTest {
     )
 
     private fun thinkingOf(): JSONObject? {
-        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val body = JSONObject(_req(server).body.readUtf8())
         return body.getJSONObject("generationConfig").optJSONObject("thinkingConfig")
     }
 
@@ -215,4 +215,10 @@ class GeminiThinkingRetryTest {
         assertEquals("medium", thinkingOf()!!.getString("thinkingLevel"))
         assertEquals(2, server.requestCount)
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }
