@@ -131,11 +131,18 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      # NOTE: ${{ env.X }} only sees variables declared in this workflow's env
+      # block, not the runner's own ANDROID_HOME - resolving it through a step
+      # output is what makes this cache actually hit.
+      - name: Resolve SDK path
+        id: sdk
+        run: echo "home=$ANDROID_HOME" >> "$GITHUB_OUTPUT"
+
       - name: Cache NDK
         id: ndk
         uses: actions/cache@v4
         with:
-          path: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+          path: ${{ steps.sdk.outputs.home }}/ndk/${{ env.NDK_VERSION }}
           key: ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
 
       - name: Install SDK pieces
@@ -144,11 +151,12 @@ jobs:
           SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
           test -n "$SDKMANAGER" || { echo "::error::no sdkmanager under $ANDROID_HOME"; exit 1; }
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          # The runner image already has platform-tools and the compile SDK.
-          # Only install what is genuinely absent: a cached NDK saves 28 s.
-          if [ "${{ steps.ndk.outputs.cache-hit }}" != "true" ]; then
-            "$SDKMANAGER" --install "ndk;$NDK_VERSION" "platforms;android-$COMPILE_SDK" "build-tools;$BUILD_TOOLS"
-          fi
+          # Install only what is genuinely absent; a no-op sdkmanager call still
+          # costs a network round trip.
+          have() { "$SDKMANAGER" --list_installed 2>/dev/null | grep -q "$1"; }
+          for p in "ndk;$NDK_VERSION" "platforms;android-$COMPILE_SDK" "build-tools;$BUILD_TOOLS"; do
+            if have "$p"; then echo "present: $p"; else echo "installing: $p"; "$SDKMANAGER" --install "$p"; fi
+          done
 
       # app/libs/rclone.aar is intentionally not in git (a 15 MB binary does not
       # belong in a repo); it comes from the AAR job.
