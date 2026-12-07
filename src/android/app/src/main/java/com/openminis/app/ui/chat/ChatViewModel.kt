@@ -14618,7 +14618,7 @@ class ChatViewModel(
                     } else if (now - asked >= hr.WRAP_UP_TOOL_PATIENCE_MS && !wrapUpToolStopped) {
                         wrapUpToolStopped = true
                         AppLogger.warning(TAG, "[delegate_task] child ${child.id.take(8)} still inside a tool — stopping it for the wrap-up turn")
-                        ExecutionCoordinator.stopCurrentCommand(child.id)
+                        stopShellOnBackend(child.id)
                     }
                 }
                 // [T-p2-background-default] A USER follow-up while waiting → move
@@ -14897,7 +14897,7 @@ class ChatViewModel(
                 val idleAfterPatience = withTimeoutOrNull(hr.WRAP_UP_TOOL_PATIENCE_MS) { childVm.isStreaming.first { !it }; true } != null
                 if (!idleAfterPatience && childVm.isStreaming.value) {
                     AppLogger.warning(TAG, "[delegate_task] BACKGROUND child ${childId.take(8)} still inside a tool — stopping it for the wrap-up turn")
-                    ExecutionCoordinator.stopCurrentCommand(childId)
+                    stopShellOnBackend(childId)
                     val idleAfterGrace = withTimeoutOrNull(hr.WRAP_UP_GRACE_MS - hr.WRAP_UP_TOOL_PATIENCE_MS) { childVm.isStreaming.first { !it }; true } != null
                     if (!idleAfterGrace && childVm.isStreaming.value) {
                         AppLogger.warning(TAG, "[delegate_task] BACKGROUND TIMEOUT (+grace) — cancelling child ${childId.take(8)}")
@@ -15374,6 +15374,63 @@ class ChatViewModel(
             "bash /tmp/.minis-exec-\$\$.sh; rc=\$?; rm -f /tmp/.minis-exec-\$\$.sh; exit \$rc )"
     }
 
+    /**
+     * [T-code-mode-vm-migration] One shell execution, routed by the active
+     * backend. With a sandbox server configured this is a hard cut to the VM:
+     * the command runs in the session workspace on sandboxd, keyed by
+     * [fsSessionId] so shell and file tools share one workspace (a helper
+     * agent shares its parent's, matching the old bind-mount semantics).
+     * Env vars ride along per call. Without a server, the on-device PRoot
+     * coordinator runs exactly as before.
+     */
+    private suspend fun executeShellOnBackend(
+        dispatchSessionId: String,
+        command: String,
+        timeoutMs: Long,
+        stopEpoch: Long,
+        lineCallback: ((String) -> Unit)? = null,
+    ): ExecutionCoordinator.CommandResult {
+        val backend = com.openminis.app.sandbox.backend.SandboxBackends.current
+        if (backend.kind != com.openminis.app.sandbox.backend.ShellBackend.Kind.REMOTE) {
+            return ExecutionCoordinator.execute(
+                sessionId = dispatchSessionId,
+                command = command,
+                timeout = timeoutMs,
+                lineCallback = lineCallback,
+                fsSessionId = fsSessionId,
+                stopEpoch = stopEpoch,
+            )
+        }
+        if (ExecutionCoordinator.stoppedSince(dispatchSessionId, stopEpoch)) {
+            return ExecutionCoordinator.CommandResult(
+                output = ExecutionCoordinator.NOT_STARTED_OUTPUT,
+                exitCode = com.openminis.app.sandbox.FreshProcessShell.CANCELLED_EXIT,
+                durationMs = 0L,
+            )
+        }
+        val result = backend.execute(
+            context = context,
+            sessionId = fsSessionId,
+            command = command,
+            timeoutMs = timeoutMs,
+            environment = ExecutionCoordinator.envVarRepository?.allAsDict().orEmpty(),
+            lineCallback = lineCallback,
+        )
+        return ExecutionCoordinator.CommandResult(
+            output = result.output,
+            exitCode = result.exitCode,
+            durationMs = result.durationMs,
+        )
+    }
+
+    /** Stop means stop on whichever backend is running the command. */
+    private fun stopShellOnBackend(sessionId: String) {
+        ExecutionCoordinator.stopCurrentCommand(sessionId)
+        val backend = com.openminis.app.sandbox.backend.SandboxBackends.current
+        backend.cancel(sessionId)
+        if (fsSessionId != sessionId) backend.cancel(fsSessionId)
+    }
+
     private suspend fun executeShellCommand(
         argsJson: String,
         toolId: String,
@@ -15471,9 +15528,11 @@ class ChatViewModel(
             var bashReminder: String? = null
             val originalCommand = command
             var bashScript: String? = null   // set when we bash-wrapped; enables M5 self-heal retry
-            if (bashism.needsBash) {
+            // [T-code-mode-vm-migration] On the VM /bin/sh is a real Linux shell;
+            // the busybox-ash bash-install dance is PRoot-only.
+            if (bashism.needsBash && !com.openminis.app.sandbox.backend.SandboxBackends.isRemote) {
                 val executor = OnDemandBash.Executor { c, t ->
-                    ExecutionCoordinator.execute(sessionId = dispatchSessionId, command = c, timeout = t, fsSessionId = fsSessionId, stopEpoch = stopEpoch).exitCode
+                    executeShellOnBackend(dispatchSessionId, c, t, stopEpoch).exitCode
                 }
                 when (val outcome = OnDemandBash.ensureBash(context, executor)) {
                     is OnDemandBash.Outcome.Available -> {
@@ -15498,12 +15557,11 @@ class ChatViewModel(
             if (foregroundTools.isInterrupted(toolId) || ExecutionCoordinator.stoppedSince(dispatchSessionId, stopEpoch)) {
                 return stoppedBeforeStart(toolBlocks, toolId, toolTitle, "while preparing bash")
             }
-            var result = ExecutionCoordinator.execute(
-                sessionId = dispatchSessionId,
-                stopEpoch = stopEpoch,
-                fsSessionId = fsSessionId,
+            var result = executeShellOnBackend(
+                dispatchSessionId = dispatchSessionId,
                 command = command,
-                timeout = timeoutSec * 1000L,
+                timeoutMs = timeoutSec * 1000L,
+                stopEpoch = stopEpoch,
                 lineCallback = lc@{ rawLine ->
                     // Strip any OSC MinisOpenURL markers emitted by
                     // /usr/local/bin/minis-open and forward the captured
@@ -15554,13 +15612,12 @@ class ChatViewModel(
                     result.exitCode == (BASH_MISSING_SENTINEL shl 8)) && bashScript != null) {
                 OnDemandBash.markDisappeared()
                 val executor = OnDemandBash.Executor { c, t ->
-                    ExecutionCoordinator.execute(sessionId = dispatchSessionId, command = c, timeout = t, fsSessionId = fsSessionId, stopEpoch = stopEpoch).exitCode
+                    executeShellOnBackend(dispatchSessionId, c, t, stopEpoch).exitCode
                 }
                 val healed = OnDemandBash.ensureBash(context, executor)
                 command = if (healed is OnDemandBash.Outcome.Available) wrapForBash(bashScript!!) else bashScript!!
-                result = ExecutionCoordinator.execute(
-                    sessionId = dispatchSessionId, command = command, timeout = timeoutSec * 1000L, fsSessionId = fsSessionId,
-                    stopEpoch = stopEpoch)
+                result = executeShellOnBackend(
+                    dispatchSessionId, command, timeoutSec * 1000L, stopEpoch)
             }
 
             // Also scrub markers from the aggregated one-shot output and
@@ -17337,9 +17394,9 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
         // drops its shell callback, after which the command could not be
         // found to kill.
         if (names == null || names.any { it !in SHELL_FREE_TOOLS }) {
-            ExecutionCoordinator.interruptForegroundCommands(activeSessionId)
+            ExecutionCoordinator.interruptForegroundCommands(activeSessionId); com.openminis.app.sandbox.backend.SandboxBackends.current.cancel(activeSessionId)
             if (isDraft && realSessionId.isNotEmpty() && activeSessionId != sessionId) {
-                ExecutionCoordinator.interruptForegroundCommands(sessionId)
+                ExecutionCoordinator.interruptForegroundCommands(sessionId); com.openminis.app.sandbox.backend.SandboxBackends.current.cancel(sessionId)
             }
         }
         if (targets(com.openminis.app.agent.jobs.HelperRunner.TOOL_NAME)) {
@@ -17434,16 +17491,16 @@ Scheduled tasks: crontab / at / nohup loops will stop when the app is suspended,
         // Before `ensureSession()` that is the draft id; after, the real id.
         // Stopping the wrong one leaves a runaway yt-dlp/ffmpeg alive.
         if (keepBackground) {
-            ExecutionCoordinator.interruptForegroundCommands(activeSessionId)
+            ExecutionCoordinator.interruptForegroundCommands(activeSessionId); com.openminis.app.sandbox.backend.SandboxBackends.current.cancel(activeSessionId)
         } else {
-            ExecutionCoordinator.stopCurrentCommand(activeSessionId)
+            stopShellOnBackend(activeSessionId)
         }
         if (isDraft && realSessionId.isNotEmpty() && activeSessionId != sessionId) {
             // Mid-turn rename: sweep any lingering draft shell too.
             if (keepBackground) {
-                ExecutionCoordinator.interruptForegroundCommands(sessionId)
+                ExecutionCoordinator.interruptForegroundCommands(sessionId); com.openminis.app.sandbox.backend.SandboxBackends.current.cancel(sessionId)
             } else {
-                ExecutionCoordinator.stopCurrentCommand(sessionId)
+                stopShellOnBackend(sessionId)
             }
         }
         // [T-android-stop-late-write] After the kill: nothing may hold an

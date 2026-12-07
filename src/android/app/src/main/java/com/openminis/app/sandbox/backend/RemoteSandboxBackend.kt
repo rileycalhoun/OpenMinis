@@ -26,11 +26,12 @@ import kotlin.coroutines.resume
  *
  * Measuring note: this line exists to time an incremental compile.
  *
- * **Not the active backend yet.** Selecting this makes commands run on the VM
- * and nothing else: the 53 `/var/minis` call sites and the native offload
- * handlers still resolve paths through the on-device PRoot mount, so those
- * features break until steps 6 and 7 land. Flip it from the debug RPC, not from
- * a user-facing setting.
+ * [T-code-mode-vm-migration] Selected at startup from the saved server +
+ * password (VmConnectionStore) and gated by the login screen. Shell and file
+ * tools route here; the remaining `/var/minis` call sites (file browser,
+ * previews, skills/memory storage, native offload handlers) still resolve
+ * through the on-device PRoot mount until later phases — see
+ * docs/code-mode-architecture.md.
  */
 class RemoteSandboxBackend(
     private val baseUrl: String,
@@ -176,6 +177,64 @@ class RemoteSandboxBackend(
                 // than leaving a 10-minute command orphaned.
                 socket.close(1000, "cancelled")
                 sendSignal(sessionId, callToken)
+            }
+        }
+    }
+
+    // -- File API (blocking; callers run on an IO dispatcher) ----------------
+    //
+    // [T-code-mode-vm-migration] The file tools route here instead of the
+    // on-device /var/minis tree. Paths are session-relative (see VmPaths);
+    // sandboxd re-checks traversal lexically on its side.
+
+    /** A sandboxd file request failed; [code] is the HTTP status. */
+    class FileException(val code: Int, message: String) : Exception(message)
+
+    private fun fileRequest(sessionId: String, relPath: String): Request.Builder =
+        Request.Builder()
+            .url("http://$baseUrl/v1/session/${enc(sessionId)}/file?path=${enc(relPath)}")
+            .header("Authorization", "Bearer $token")
+
+    /** Size of [relPath], or null when it does not exist. */
+    fun fileSize(sessionId: String, relPath: String): Long? {
+        val req = fileRequest(sessionId, relPath).head().build()
+        httpClient.newCall(req).execute().use { resp ->
+            return when {
+                resp.isSuccessful -> resp.header("content-length")?.toLongOrNull()
+                resp.code == 404 -> null
+                else -> throw FileException(resp.code, "sandboxd file stat failed: HTTP ${resp.code}")
+            }
+        }
+    }
+
+    /**
+     * Whole file as bytes. Refuses files over [maxBytes] (checked via HEAD
+     * first) so a huge VM file cannot OOM the phone; the shell is the tool
+     * for those.
+     */
+    fun readFileBytes(sessionId: String, relPath: String, maxBytes: Long): ByteArray {
+        val size = fileSize(sessionId, relPath)
+            ?: throw FileException(404, "file not found")
+        if (size > maxBytes) {
+            throw FileException(413, "file is $size bytes; limit is $maxBytes bytes")
+        }
+        val req = fileRequest(sessionId, relPath).get().build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw FileException(resp.code, "sandboxd file read failed: HTTP ${resp.code}")
+            }
+            return resp.body?.bytes() ?: ByteArray(0)
+        }
+    }
+
+    /** Create/overwrite [relPath]; parent directories are created server-side. */
+    fun writeFileBytes(sessionId: String, relPath: String, bytes: ByteArray) {
+        val req = fileRequest(sessionId, relPath)
+            .put(bytes.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw FileException(resp.code, "sandboxd file write failed: HTTP ${resp.code}")
             }
         }
     }

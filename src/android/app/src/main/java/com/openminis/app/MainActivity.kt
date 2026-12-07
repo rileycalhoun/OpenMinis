@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.app.AlertDialog
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -598,6 +599,16 @@ class MainActivity : ComponentActivity() {
                     onDispose { job.cancel() }
                 }
 
+                // [T-code-mode-vm-migration] Login gate: no sandbox server
+                // configured, no app. Shell/files live on the VM now, so
+                // there is nothing useful behind this screen until the
+                // server + password are saved. Disconnecting in Settings
+                // flips the same flow back here immediately.
+                val vmConfigured by com.openminis.app.sandbox.vm.VmConnectionStore
+                    .configured.collectAsState()
+                if (!vmConfigured) {
+                    com.openminis.app.ui.vm.VmLoginScreen(onConnected = {})
+                } else {
                 AppNavigation(
                     chatRepository = app.chatRepository,
                     providerRepository = app.providerRepository,
@@ -608,6 +619,7 @@ class MainActivity : ComponentActivity() {
                     navController = navController,
                     initialDeepLink = launchDeepLink,
                 )
+                }
 
                 // T-config: root-level minis-config confirm dialog.
                 // Bound to ConfigConfirmationGate.pending — the gate

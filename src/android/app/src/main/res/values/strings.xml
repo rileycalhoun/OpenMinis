@@ -185,6 +185,19 @@
     <!-- T135 — Settings + About i18n keys -->
     <string name="settings_back">Back</string>
     <string name="settings_title">Settings</string>
+    <!-- T-code-mode-vm-migration: sandbox server login -->
+    <string name="vm_login_title">Sandbox server</string>
+    <string name="vm_login_subtitle">Shell commands and files run on your server, not on this phone. Enter its address and password to connect.</string>
+    <string name="vm_server_label">Server</string>
+    <string name="vm_password_label">Password</string>
+    <string name="vm_connect">Connect</string>
+    <string name="vm_disconnect">Disconnect</string>
+    <string name="vm_cancel">Cancel</string>
+    <string name="vm_error_invalid_server">Enter a server address like 100.79.15.104:8787.</string>
+    <string name="vm_error_wrong_password">The server rejected that password.</string>
+    <string name="vm_error_unreachable">Could not reach that server. Check the address and that Tailscale is connected.</string>
+    <string name="vm_settings_subtitle">Shell and files run on your server</string>
+    <string name="vm_settings_not_configured">Not connected</string>
     <string name="settings_section_llm_providers">LLM Providers</string>
     <string name="settings_section_llm_providers_footer">Configure which models the Agent uses, manage API keys &amp; OAuth for each provider, and create model groups for fallback or load balancing.</string>
     <string name="settings_manage_providers">Manage Providers</string>

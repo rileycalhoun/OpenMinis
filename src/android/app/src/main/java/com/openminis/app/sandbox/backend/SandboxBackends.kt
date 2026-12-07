@@ -7,16 +7,17 @@ import android.util.Log
  * [T-sandbox-backend-abstraction] Chooses and owns the active [ShellBackend].
  *
  * Callers that need to run a command ask for [current] instead of naming
- * [LocalPRootBackend] directly. Today that always returns the PRoot backend;
- * once the remote environment exists, the choice will come from a setting or a
- * per-session binding, and nothing at the call sites changes again.
+ * [LocalPRootBackend] directly. [T-code-mode-vm-migration] With a sandbox
+ * server configured, VmConnectionStore selects the remote backend at
+ * startup; without one, the login gate keeps the user out of the app and
+ * the PRoot backend remains only as the not-yet-removed fallback.
  *
  * Selection is intentionally a single mutable field rather than a registry: a
  * process runs one kind of sandbox at a time, and mixed backends would mean two
  * disjoint filesystems for the same chat.
  *
- * [select] exists for tests and for the debug RPC. It is not wired to any
- * setting yet — that arrives with the remote implementation.
+ * [select] is driven by VmConnectionStore (login / Settings disconnect)
+ * and remains available to tests and the debug RPC.
  */
 object SandboxBackends {
 
@@ -33,10 +34,7 @@ object SandboxBackends {
     /** True when commands are running off-device. */
     val isRemote: Boolean get() = current.kind == ShellBackend.Kind.REMOTE
 
-    /**
-     * Force a backend, or pass null to fall back to the on-device sandbox.
-     * Test and debug hook only.
-     */
+    /** Force a backend, or pass null to fall back to the on-device sandbox. */
     fun select(backend: ShellBackend?) {
         Log.i(TAG, "Backend override set to ${backend?.kind ?: "<local>"}")
         override = backend

@@ -56,6 +56,30 @@ object FileEditTool {
                 )
             }
 
+            // [T-code-mode-vm-migration] Hard cut: edit the VM session
+            // workspace copy. Download, run the same pure edit logic, upload
+            // only on success — a failed edit never touches the server file.
+            RemoteFileToolSupport.backend()?.let { remote ->
+                val (rel, error) = RemoteFileToolSupport.mapPath(path, toolTitle)
+                if (error != null) return error
+                return try {
+                    val tmp = RemoteFileToolSupport.download(
+                        remote, sessionId, rel!!, context, FileToolIO.MAX_EDIT_BYTES,
+                    )
+                    try {
+                        val result = edit(tmp, path, oldString, newString, replaceAll, toolTitle)
+                        if (result.success) {
+                            remote.writeFileBytes(sessionId, rel, tmp.readBytes())
+                        }
+                        result
+                    } finally {
+                        tmp.delete()
+                    }
+                } catch (e: com.openminis.app.sandbox.backend.RemoteSandboxBackend.FileException) {
+                    RemoteFileToolSupport.errorResult(e, path, toolTitle)
+                }
+            }
+
             // T219: read-only mount guard — see FileWriteTool for rationale.
             if (PRootKernel.isLinuxPathUnderReadOnlyMount(path)) {
                 return ToolExecutionResult(

@@ -11,6 +11,9 @@ import org.json.JSONObject
 object FileWriteTool {
     const val NAME = "file_write"
 
+    /** Append downloads the existing file first; cap the read side. */
+    private const val MAX_REMOTE_APPEND_BYTES = 8L * 1024 * 1024
+
     fun definition(): AgentToolDefinition = AgentToolDefinition(
         name = NAME,
         // [T-android-file-write-large-guidance] The large-file paragraph is the
@@ -61,6 +64,34 @@ object FileWriteTool {
                     ContextOffload.placeholderWriteRefusal("content", path),
                     false, toolTitle = toolTitle,
                 )
+            }
+
+            // [T-code-mode-vm-migration] Hard cut: write into the VM session
+            // workspace. Append is read-modify-write (sandboxd has no append
+            // verb yet) — fine for the single-agent session, noted in
+            // docs/code-mode-architecture.md as a server-side follow-up.
+            RemoteFileToolSupport.backend()?.let { remote ->
+                val (rel, error) = RemoteFileToolSupport.mapPath(path, toolTitle)
+                if (error != null) return error
+                return try {
+                    val newBytes = content.toByteArray(Charsets.UTF_8)
+                    val total = if (append) {
+                        val existing = try {
+                            remote.readFileBytes(sessionId, rel!!, MAX_REMOTE_APPEND_BYTES)
+                        } catch (e: com.openminis.app.sandbox.backend.RemoteSandboxBackend.FileException) {
+                            if (e.code == 404) ByteArray(0) else throw e
+                        }
+                        val merged = existing + newBytes
+                        remote.writeFileBytes(sessionId, rel, merged)
+                        merged.size
+                    } else {
+                        remote.writeFileBytes(sessionId, rel!!, newBytes)
+                        newBytes.size
+                    }
+                    ToolExecutionResult("Wrote to $path ($total bytes)", true, toolTitle = toolTitle)
+                } catch (e: com.openminis.app.sandbox.backend.RemoteSandboxBackend.FileException) {
+                    RemoteFileToolSupport.errorResult(e, path, toolTitle)
+                }
             }
 
             // T219: read-only mount guard. Reject before opening so we don't

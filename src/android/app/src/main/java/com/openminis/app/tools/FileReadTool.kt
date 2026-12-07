@@ -10,6 +10,9 @@ import java.io.File
 object FileReadTool {
     const val NAME = "file_read"
 
+    /** Remote reads download whole-file; cap so a huge VM file can't OOM. */
+    private const val MAX_REMOTE_READ_BYTES = 8L * 1024 * 1024
+
     fun definition(): AgentToolDefinition = AgentToolDefinition(
         name = NAME,
         description = "Read a file from the Linux filesystem. Faster than shell_execute for reading files — no shell overhead. Returns file content with metadata. Rejects binary files.",
@@ -48,6 +51,29 @@ object FileReadTool {
 
             if (path.isBlank()) {
                 return ToolExecutionResult("Error: 'path' is required", false, toolTitle = toolTitle)
+            }
+
+            // [T-code-mode-vm-migration] Hard cut: with a sandbox server
+            // configured, the file lives in the VM session workspace.
+            RemoteFileToolSupport.backend()?.let { remote ->
+                val (rel, error) = RemoteFileToolSupport.mapPath(path, toolTitle)
+                if (error != null) return error
+                val requested = if (args.has("lines")) args.optInt("lines") else null
+                if (requested != null && requested < 0) {
+                    return ToolExecutionResult("Error: 'lines' must not be negative", false, toolTitle = toolTitle)
+                }
+                return try {
+                    val tmp = RemoteFileToolSupport.download(
+                        remote, sessionId, rel!!, context, MAX_REMOTE_READ_BYTES,
+                    )
+                    try {
+                        read(tmp, path, offset, requested, maxLength, direction, toolTitle)
+                    } finally {
+                        tmp.delete()
+                    }
+                } catch (e: com.openminis.app.sandbox.backend.RemoteSandboxBackend.FileException) {
+                    RemoteFileToolSupport.errorResult(e, path, toolTitle)
+                }
             }
 
             // T123: per-session resolver — see FileWriteTool for rationale.

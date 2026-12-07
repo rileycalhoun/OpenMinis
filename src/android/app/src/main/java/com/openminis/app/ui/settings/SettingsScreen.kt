@@ -126,6 +126,19 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var showFeedbackSheet by remember { mutableStateOf(false) }
+    // [T-code-mode-vm-migration] Sandbox server row/dialog.
+    var showVmServerDialog by remember { mutableStateOf(false) }
+    var vmServer by remember {
+        mutableStateOf(com.openminis.app.sandbox.vm.VmConnectionStore.load(context)?.server)
+    }
+    if (showVmServerDialog) {
+        com.openminis.app.ui.vm.VmServerDialog(
+            onDismiss = {
+                showVmServerDialog = false
+                vmServer = com.openminis.app.sandbox.vm.VmConnectionStore.load(context)?.server
+            },
+        )
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -147,6 +160,18 @@ fun SettingsScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState()),
         ) {
+            // -- Sandbox server --
+            SettingsSection(title = stringResource(R.string.vm_login_title)) {
+                SettingsItem(
+                    icon = Icons.Outlined.Dns,
+                    iconColor = Color(0xFF34C759),
+                    title = vmServer ?: stringResource(R.string.vm_settings_not_configured),
+                    subtitle = stringResource(R.string.vm_settings_subtitle),
+                    onClick = { showVmServerDialog = true },
+                    showDivider = false,
+                )
+            }
+
             // -- LLM Providers --
             SettingsSection(
                 title = stringResource(R.string.settings_section_llm_providers),

@@ -677,6 +677,11 @@ class MinisApp : Application(), ImageLoaderFactory {
         ExecutionCoordinator.init(this)
         ExecutionCoordinator.envVarRepository = envVarRepository
 
+        // [T-code-mode-vm-migration] Point the shell backend at the saved
+        // sandbox server (if any) before any tool can run. No server saved
+        // means the login gate in MainActivity is what the user sees first.
+        com.openminis.app.sandbox.vm.VmConnectionStore.apply(this)
+
         // Privacy Mode store + redactor wiring. Mirrors iOS
         // EnvVarPrivacyStore.init / EnvVarRedactor static handoff.
         com.openminis.app.data.EnvVarPrivacyStore.init(this)
