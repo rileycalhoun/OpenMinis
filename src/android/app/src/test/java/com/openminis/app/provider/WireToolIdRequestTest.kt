@@ -79,7 +79,7 @@ class WireToolIdRequestTest {
                 provider.sendMessageClamped(history(), null, 4096, null, emptyList(), emptyList(), ThinkingLevel.OFF)
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun captureChat(): JSONObject {
@@ -95,7 +95,7 @@ class WireToolIdRequestTest {
                 provider.sendMessageClamped(history(), null, 4096, null, emptyList(), emptyList(), ThinkingLevel.OFF)
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun assertWireIds(ids: List<String>) {
@@ -186,4 +186,10 @@ class WireToolIdRequestTest {
         assertTrue(src.contains("""put("tool_use_id", wireIds.idFor(part.id))"""))
         assertFalse(src.contains("sanitizeToolId(part.id)"))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

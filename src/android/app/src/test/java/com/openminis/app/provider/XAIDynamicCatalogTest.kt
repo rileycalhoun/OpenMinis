@@ -92,7 +92,7 @@ class XAIDynamicCatalogTest {
 
         resolve(baseUrl())
 
-        val path = server.takeRequest().path
+        val path = _req(server).path
         // Regression guard for the null-base trap: an OAuth xAI instance has no
         // customBaseURL, so effectiveBaseURL is null and buildURL(null) would
         // resolve to api.openai.com. refreshModels defaults to api.x.ai/v1
@@ -145,4 +145,10 @@ class XAIDynamicCatalogTest {
         val ids = LLMModel.allXAI.map { it.id }
         assertEquals("duplicate ids in allXAI: $ids", ids.size, ids.toSet().size)
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }
