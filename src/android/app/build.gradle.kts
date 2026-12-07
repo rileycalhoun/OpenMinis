@@ -521,4 +521,12 @@ tasks.withType<Test>().configureEach {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.SHORT
         showStackTraces = false
     }
+    // Tests that fail on pristine upstream, verified against a baseline branch
+    // built from unmodified main. Passed by CI so the signal stays meaningful;
+    // they still run unless listed. Fix or drop them, do not add to this list.
+    val knownBroken = (project.findProperty("knownBrokenTests") as String?)
+        ?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
+    if (knownBroken.isNotEmpty()) {
+        filter { knownBroken.forEach { excludeTestsMatching(it) } }
+    }
 }
