@@ -73,19 +73,20 @@ object FileWriteTool {
             RemoteFileToolSupport.backend()?.let { remote ->
                 val (rel, error) = RemoteFileToolSupport.mapPath(path, toolTitle)
                 if (error != null) return error
+                val relPath = rel!!
                 return try {
                     val newBytes = content.toByteArray(Charsets.UTF_8)
                     val total = if (append) {
                         val existing = try {
-                            remote.readFileBytes(sessionId, rel!!, MAX_REMOTE_APPEND_BYTES)
+                            remote.readFileBytes(sessionId, relPath, MAX_REMOTE_APPEND_BYTES)
                         } catch (e: com.openminis.app.sandbox.backend.RemoteSandboxBackend.FileException) {
                             if (e.code == 404) ByteArray(0) else throw e
                         }
                         val merged = existing + newBytes
-                        remote.writeFileBytes(sessionId, rel, merged)
+                        remote.writeFileBytes(sessionId, relPath, merged)
                         merged.size
                     } else {
-                        remote.writeFileBytes(sessionId, rel!!, newBytes)
+                        remote.writeFileBytes(sessionId, relPath, newBytes)
                         newBytes.size
                     }
                     ToolExecutionResult("Wrote to $path ($total bytes)", true, toolTitle = toolTitle)

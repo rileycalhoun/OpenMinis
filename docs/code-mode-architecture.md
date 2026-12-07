@@ -22,7 +22,7 @@ OpenMinis becomes a full agent product with three execution tiers:
 Offline means the agent does not work. That is accepted: inference is
 already remote, so a local-only fallback would be a second product.
 
-## Code-mode runtime (locked)
+## Code-mode runtime (decided — approved by Riley 2026-12-07)
 
 - **Embedded QuickJS** (e.g. `dokar3/quickjs-kt`: async host functions, ES
   modules with a custom `ModuleLoader`, memory limits; or vendor QuickJS-ng
@@ -105,9 +105,14 @@ Known phase-1 limits:
    registry, generated shims + declarations, approval gate.
 2. **Connector/MCP modules**: move connectors and MCP servers into code
    mode as `minis:connectors/*` / `minis:mcp/*`; credentials host-side.
-   First connector: **GitHub through Nango** (integration platform handling
-   OAuth, token refresh and proxying, so no hand-rolled OAuth); the module
-   stays `minis:connectors/github` regardless of what backs it.
+   First connector: **GitHub via Pipedream Connect** (decided 2026-12-07:
+   managed OAuth / official OAuth clients, API proxy, MCP; free dev tier
+   for solo use, production from $99/mo billed yearly if shipped to
+   others). No registering our own OAuth apps; Composio rejected, Nango
+   ruled out (bring-your-own OAuth app). Connector calls are **dispatched
+   VM-side**, so Pipedream credentials never enter the app or the code-mode
+   sandbox. The module stays `minis:connectors/github` regardless of what
+   backs it.
 3. **Device host bindings**: re-expose the offload handlers as
    `minis:device` host functions; delete the `minis-*` shell stubs.
 4. **`/var/minis` burn-down**: file browser, previews, attachments,

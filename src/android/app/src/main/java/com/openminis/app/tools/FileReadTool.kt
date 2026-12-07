@@ -58,13 +58,14 @@ object FileReadTool {
             RemoteFileToolSupport.backend()?.let { remote ->
                 val (rel, error) = RemoteFileToolSupport.mapPath(path, toolTitle)
                 if (error != null) return error
+                val relPath = rel!!
                 val requested = if (args.has("lines")) args.optInt("lines") else null
                 if (requested != null && requested < 0) {
                     return ToolExecutionResult("Error: 'lines' must not be negative", false, toolTitle = toolTitle)
                 }
                 return try {
                     val tmp = RemoteFileToolSupport.download(
-                        remote, sessionId, rel!!, context, MAX_REMOTE_READ_BYTES,
+                        remote, sessionId, relPath, context, MAX_REMOTE_READ_BYTES,
                     )
                     try {
                         read(tmp, path, offset, requested, maxLength, direction, toolTitle)

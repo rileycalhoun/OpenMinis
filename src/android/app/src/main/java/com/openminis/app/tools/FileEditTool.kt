@@ -62,14 +62,15 @@ object FileEditTool {
             RemoteFileToolSupport.backend()?.let { remote ->
                 val (rel, error) = RemoteFileToolSupport.mapPath(path, toolTitle)
                 if (error != null) return error
+                val relPath = rel!!
                 return try {
                     val tmp = RemoteFileToolSupport.download(
-                        remote, sessionId, rel!!, context, FileToolIO.MAX_EDIT_BYTES,
+                        remote, sessionId, relPath, context, FileToolIO.MAX_EDIT_BYTES,
                     )
                     try {
                         val result = edit(tmp, path, oldString, newString, replaceAll, toolTitle)
                         if (result.success) {
-                            remote.writeFileBytes(sessionId, rel, tmp.readBytes())
+                            remote.writeFileBytes(sessionId, relPath, tmp.readBytes())
                         }
                         result
                     } finally {
