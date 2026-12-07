@@ -69,7 +69,13 @@ fn main() {
             .route("/healthz", get(healthz))
             .route("/v1/session/:id/exec", get(exec_ws))
             .route("/v1/session/:id/signal", post(signal))
-            .route("/v1/session/:id/file", get(get_file).put(put_file).head(head_file).delete(delete_path))
+            .route(
+                "/v1/session/:id/file",
+                get(get_file)
+                    .put(put_file)
+                    .head(head_file)
+                    .delete(delete_path),
+            )
             .route("/v1/session/:id/list", get(list_dir))
             .route("/v1/session/:id", axum::routing::delete(release))
             .with_state(app);
@@ -77,7 +83,10 @@ fn main() {
         let listener = tokio::net::TcpListener::bind(&bind)
             .await
             .unwrap_or_else(|e| panic!("cannot bind {bind}: {e}"));
-        println!("minis-sandboxd {} listening on {bind}", env!("CARGO_PKG_VERSION"));
+        println!(
+            "minis-sandboxd {} listening on {bind}",
+            env!("CARGO_PKG_VERSION")
+        );
         axum::serve(listener, router).await.expect("server");
     });
 }
@@ -86,7 +95,9 @@ fn authorized(app: &App, headers: &HeaderMap) -> bool {
     let Some(v) = headers.get("authorization").and_then(|v| v.to_str().ok()) else {
         return false;
     };
-    let Some(tok) = v.strip_prefix("Bearer ") else { return false };
+    let Some(tok) = v.strip_prefix("Bearer ") else {
+        return false;
+    };
     // Constant-ish time: the token is a random 32-byte key, not a password.
     let a = tok.as_bytes();
     let b = app.token.as_bytes();
@@ -153,20 +164,22 @@ async fn exec_ws(
 async fn handle_exec(app: App, mut socket: WebSocket, session_id: String) {
     // The first frame must be a JSON ExecRequest.
     let req = match socket.recv().await {
-        Some(Ok(Message::Text(t))) => match serde_json::from_str::<ExecRequest>(&t) {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = socket.send(Message::Text(
+        Some(Ok(Message::Text(t))) => {
+            match serde_json::from_str::<ExecRequest>(&t) {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = socket.send(Message::Text(
                     serde_json::json!({"type":"error","message":format!("bad request: {e}")}).to_string()
                 )).await;
-                return;
+                    return;
+                }
             }
-        },
+        }
         _ => return,
     };
 
     let dir = session_dir(&app, &session_id);
-    let token = req.token.unwrap_or_else(|| uuid_like());
+    let token = req.token.unwrap_or_else(uuid_like);
 
     // Admission control: hold here (the phone sees nothing but the open
     // socket) rather than oversubscribing the host.
@@ -177,7 +190,13 @@ async fn handle_exec(app: App, mut socket: WebSocket, session_id: String) {
 
     let started = std::time::Instant::now();
     if let Err(e) = std::fs::create_dir_all(&dir) {
-        send(&mut socket, &ExecEvent::Error { message: &e.to_string() }).await;
+        send(
+            &mut socket,
+            &ExecEvent::Error {
+                message: &e.to_string(),
+            },
+        )
+        .await;
         return;
     }
 
@@ -197,7 +216,13 @@ async fn handle_exec(app: App, mut socket: WebSocket, session_id: String) {
     {
         Ok(c) => c,
         Err(e) => {
-            send(&mut socket, &ExecEvent::Error { message: &e.to_string() }).await;
+            send(
+                &mut socket,
+                &ExecEvent::Error {
+                    message: &e.to_string(),
+                },
+            )
+            .await;
             let _ = socket.send(Message::Text(
                 serde_json::json!({"type":"exit","code":-1,"duration_ms":started.elapsed().as_millis() as u64}).to_string()
             )).await;
@@ -265,14 +290,21 @@ async fn handle_exec(app: App, mut socket: WebSocket, session_id: String) {
             None => 124,
         }
     };
-    send(&mut socket, &ExecEvent::Exit {
-        code,
-        duration_ms: started.elapsed().as_millis() as u64,
-    }).await;
+    send(
+        &mut socket,
+        &ExecEvent::Exit {
+            code,
+            duration_ms: started.elapsed().as_millis() as u64,
+        },
+    )
+    .await;
 }
 
-fn spawn_reader<R>(reader: BufReader<R>, is_stdout: bool, tx: tokio::sync::mpsc::Sender<(bool, String)>)
-    -> tokio::task::JoinHandle<()>
+fn spawn_reader<R>(
+    reader: BufReader<R>,
+    is_stdout: bool,
+    tx: tokio::sync::mpsc::Sender<(bool, String)>,
+) -> tokio::task::JoinHandle<()>
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
@@ -320,12 +352,12 @@ async fn signal(
     let mut running = app.running.lock().await;
     match running.get_mut(&key) {
         Some(child) => {
-            let r = if body.kill {
-                child.start_kill()
-            } else {
-                child.start_kill() // SIGTERM path arrives with live process groups
-            };
-            match r {
+            // Only SIGKILL is implemented: tokio's Child exposes no pid-level
+            // signalling, and the graceful path needs SIGTERM plus a grace
+            // period. `kill` is accepted so the wire format does not have to
+            // change when that lands.
+            let _ = body.kill;
+            match child.start_kill() {
                 Ok(()) => StatusCode::NO_CONTENT,
                 Err(e) => {
                     eprintln!("signal {key}: {e}");
@@ -437,7 +469,7 @@ async fn get_file(
             [(header::CONTENT_TYPE, "application/octet-stream")],
             bytes,
         )
-                .into_response(),
+            .into_response(),
         Err(e) => not_found_or(e).into_response(),
     }
 }
@@ -518,7 +550,10 @@ async fn delete_path(
         Ok(p) => p,
         Err(s) => return s.into_response(),
     };
-    let is_dir = tokio::fs::metadata(&path).await.map(|m| m.is_dir()).unwrap_or(false);
+    let is_dir = tokio::fs::metadata(&path)
+        .await
+        .map(|m| m.is_dir())
+        .unwrap_or(false);
     let result = if is_dir {
         tokio::fs::remove_dir_all(&path).await
     } else {
@@ -569,7 +604,10 @@ async fn list_dir(
                     name,
                     path: rel,
                     dir: dir_flag,
-                    size: meta.as_ref().map(|m| if dir_flag { 0 } else { m.len() }).unwrap_or(0),
+                    size: meta
+                        .as_ref()
+                        .map(|m| if dir_flag { 0 } else { m.len() })
+                        .unwrap_or(0),
                     mtime,
                 });
             }
@@ -591,3 +629,103 @@ fn not_found_or(e: std::io::Error) -> StatusCode {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App {
+            token: "test-token".into(),
+            sessions_root: PathBuf::from("/srv/minis/sessions"),
+            running: Arc::new(Mutex::new(HashMap::new())),
+            slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        }
+    }
+
+    fn auth_header(v: &str) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert("authorization", v.parse().unwrap());
+        h
+    }
+
+    // ── resolve: the trust boundary ──────────────────────────────────────
+    //
+    // Every one of these rejects rather than normalises, which is the whole
+    // point: a path that cannot be expressed safely is a client bug, and
+    // guessing at what the caller meant is how traversal holes get shipped.
+
+    #[test]
+    fn resolve_accepts_a_normal_relative_path() {
+        let got = resolve(&app(), "s1", "workspace/notes/a.txt").expect("accepted");
+        assert!(got.ends_with("workspace/notes/a.txt"));
+        assert!(got.starts_with("/srv/minis/sessions"));
+    }
+
+    #[test]
+    fn resolve_treats_empty_and_dot_as_the_session_root() {
+        let root = session_dir(&app(), "s1");
+        assert_eq!(resolve(&app(), "s1", "").unwrap(), root);
+        assert_eq!(resolve(&app(), "s1", ".").unwrap(), root);
+        assert_eq!(resolve(&app(), "s1", "./").unwrap(), root);
+    }
+
+    #[test]
+    fn resolve_rejects_parent_traversal() {
+        for bad in [
+            "..",
+            "../secrets.txt",
+            "workspace/../../secrets.txt",
+            "a/../../../b",
+        ] {
+            assert_eq!(
+                resolve(&app(), "s1", bad).unwrap_err(),
+                StatusCode::BAD_REQUEST,
+                "{bad} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_rejects_absolute_paths() {
+        for bad in ["/secrets.txt", "/", "//secrets.txt"] {
+            assert_eq!(
+                resolve(&app(), "s1", bad).unwrap_err(),
+                StatusCode::BAD_REQUEST,
+                "{bad} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_cannot_escape_even_with_a_trailing_dotdot() {
+        // IrfanView-style: a path that is legal until the last component.
+        let err = resolve(&app(), "s1", "workspace/notes/../../../..").unwrap_err();
+        assert_eq!(err, StatusCode::BAD_REQUEST);
+    }
+
+    // ── session ids are hashed, never used as a path ─────────────────────
+
+    #[test]
+    fn session_ids_are_hashed_not_used_verbatim() {
+        let dir = session_dir(&app(), "../../etc");
+        assert!(dir.starts_with("/srv/minis/sessions"));
+        assert!(!dir.to_string_lossy().contains(".."));
+        // Same id, same directory; different id, different directory.
+        assert_eq!(dir, session_dir(&app(), "../../etc"));
+        assert_ne!(dir, session_dir(&app(), "../etc"));
+    }
+
+    // ── bearer auth ──────────────────────────────────────────────────────
+
+    #[test]
+    fn auth_accepts_the_exact_token_and_nothing_else() {
+        let a = app();
+        assert!(authorized(&a, &auth_header("Bearer test-token")));
+        assert!(!authorized(&a, &auth_header("Bearer test-toke")));
+        assert!(!authorized(&a, &auth_header("Bearer test-token2")));
+        assert!(!authorized(&a, &auth_header("bearer test-token")));
+        assert!(!authorized(&a, &auth_header("test-token")));
+        assert!(!authorized(&a, &auth_header("Bearer ")));
+        assert!(!authorized(&a, &HeaderMap::new()));
+    }
+}
