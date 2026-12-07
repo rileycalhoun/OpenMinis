@@ -64,7 +64,7 @@ class OpenCodeSessionHeaderWireTest {
         p.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "hi")), null, 64)
         assertNull(
             "the conversation id must not reach a non-OpenCode endpoint",
-            server.takeRequest().getHeader(OpenCodeSessionHeader.HEADER),
+            _req(server).getHeader(OpenCodeSessionHeader.HEADER),
         )
     }
 
@@ -72,7 +72,7 @@ class OpenCodeSessionHeaderWireTest {
     @Test
     fun `a provider with no session id sends no header`() = runBlocking {
         provider().sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "hi")), null, 64)
-        assertNull(server.takeRequest().getHeader(OpenCodeSessionHeader.HEADER))
+        assertNull(_req(server).getHeader(OpenCodeSessionHeader.HEADER))
     }
 
     /**
@@ -87,4 +87,10 @@ class OpenCodeSessionHeaderWireTest {
         p.sessionId = "abc"
         assertEquals("abc", p.sessionId)
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

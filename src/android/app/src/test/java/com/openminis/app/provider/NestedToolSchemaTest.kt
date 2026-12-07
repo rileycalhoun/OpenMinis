@@ -98,7 +98,7 @@ class NestedToolSchemaTest {
 
     private fun JSONArray.strings() = (0 until length()).map { getString(it) }
 
-    private fun body(): JSONObject = JSONObject(server.takeRequest().body.readUtf8())
+    private fun body(): JSONObject = JSONObject(_req(server).body.readUtf8())
 
     @Test fun `anthropic sends the nested schema in input_schema`() = runBlocking {
         server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
@@ -208,4 +208,10 @@ class NestedToolSchemaTest {
         )
         assertTrue("nested text costs tokens: $withSchema vs $withoutSchema", withSchema > withoutSchema + 10)
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

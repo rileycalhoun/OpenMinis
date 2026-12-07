@@ -156,7 +156,7 @@ class OpenAIProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 100)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         assertEquals("Bearer test-key", request.getHeader("Authorization"))
         assertTrue(request.path!!.contains("/chat/completions"))
     }
@@ -170,7 +170,7 @@ class OpenAIProviderTest {
             "You are helpful", 100,
         )
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         val messages = body.getJSONArray("messages")
         // System message should be first
@@ -186,7 +186,7 @@ class OpenAIProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 100)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         val messages = body.getJSONArray("messages")
         assertEquals(1, messages.length())
@@ -199,7 +199,7 @@ class OpenAIProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 100, temperature = 0.8)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         assertEquals(0.8, body.getDouble("temperature"), 0.001)
     }
@@ -210,7 +210,7 @@ class OpenAIProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 100, temperature = null)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         assertTrue(!body.has("temperature"))
     }
@@ -221,7 +221,7 @@ class OpenAIProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 2048)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         assertEquals(2048, body.getInt("max_completion_tokens"))
         assertTrue(!body.has("max_tokens"))
@@ -239,7 +239,7 @@ class OpenAIProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 100)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         assertTrue(body.getBoolean("stream"))
         assertTrue(body.getJSONObject("stream_options").getBoolean("include_usage"))
@@ -296,7 +296,7 @@ class OpenAIProviderTest {
 
         provider.streamMessage(listOf(LLMMessage(LLMMessage.Role.USER, "Hi")), null, 1024).toList()
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         assertTrue(body.getBoolean("stream"))
         val streamOptions = body.getJSONObject("stream_options")
@@ -315,7 +315,7 @@ class OpenAIProviderTest {
 
         provider.streamMessage(listOf(LLMMessage(LLMMessage.Role.USER, "Hi")), null, 1024, temperature = 1.0).toList()
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         assertEquals(1.0, body.getDouble("temperature"), 0.001)
     }
@@ -414,7 +414,7 @@ class OpenAIProviderTest {
                 thinkingLevel = level,
             )
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     @Test
@@ -472,4 +472,10 @@ class OpenAIProviderTest {
         assertEquals("xhigh", provider.clampEffort("xhigh", null))
         assertEquals("xhigh", provider.clampEffort("xhigh", emptyList()))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

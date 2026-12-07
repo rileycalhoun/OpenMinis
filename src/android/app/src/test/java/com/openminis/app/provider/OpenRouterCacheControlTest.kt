@@ -73,7 +73,7 @@ class OpenRouterCacheControlTest {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun openRouter() = server.url("/openrouter.ai/api/v1").toString().trimEnd('/')
@@ -151,4 +151,10 @@ class OpenRouterCacheControlTest {
             body.has("cache_control"),
         )
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }
