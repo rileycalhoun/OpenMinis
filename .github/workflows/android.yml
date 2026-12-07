@@ -1,0 +1,296 @@
+name: Android
+
+# Build + unit-test the Android app. No secrets are used anywhere: the debug
+# flavour needs none, and rclone.aar is rebuilt from source in this workflow
+# rather than committed as a 15 MB binary.
+on:
+  push:
+    branches: [main, sandbox-backend-abstraction]
+    paths:
+      - 'src/android/**'
+      - 'deps/rclone-mobile/**'
+      - 'deps/build_rclone_android.sh'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'src/android/**'
+      - 'deps/rclone-mobile/**'
+      - 'deps/build_rclone_android.sh'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+# Least privilege. A build has no business writing to the repo, and this is what
+# keeps a compromised dependency from pushing.
+permissions:
+  contents: read
+
+# Superseded runs are wasted CPU; cancel them.
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned so a runner image bump cannot silently change the toolchain.
+  NDK_VERSION: '27.0.12077973'
+  COMPILE_SDK: '36'
+  BUILD_TOOLS: '34.0.0'
+  # The project's gradle.properties asks for -Xmx2g, which is enough for the
+  # Gradle daemon but not for the Kotlin daemon: it gets its own 512 MB default
+  # and dies with "OutOfMemoryError: GC overhead limit exceeded" inside
+  # "IR lowering". Set here rather than in the repo so local builds are
+  # unchanged. Runners have 4 cores / 16 GB.
+  JVM_ARGS: '-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+  KOTLIN_DAEMON_ARGS: '-Xmx4g'
+
+jobs:
+  rclone-aar:
+    name: rclone.aar
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps to reach.
+          persist-credentials: false
+
+      # Keyed on the binding source, so only a change there rebuilds it. A hit
+      # is instant; a miss costs ~5 minutes.
+      - name: Restore cached AAR
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: deps/build/rclone/rclone.aar
+          key: rclone-aar-${{ hashFiles('deps/rclone-mobile/go.mod', 'deps/rclone-mobile/go.sum', 'deps/build_rclone_android.sh') }}
+
+      - uses: actions/setup-java@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-go@v5
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          # x/mobile@latest requires >= 1.26.
+          go-version: '1.26'
+          cache-dependency-path: deps/rclone-mobile/go.sum
+
+      - name: Install SDK pieces for gomobile
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          # ubuntu-latest ships the SDK at $ANDROID_HOME; no setup action needed
+          # (android-actions/setup-android is archived and fails on the runner).
+          # cmdline-tools may be versioned ("latest" or e.g. "11.0"), so resolve it.
+          SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
+          test -n "$SDKMANAGER" || { echo "::error::no sdkmanager under $ANDROID_HOME"; exit 1; }
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install \
+            "ndk;$NDK_VERSION" \
+            "platforms;android-24" \
+            "platforms;android-$COMPILE_SDK"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Build AAR
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          gomobile init
+          mkdir -p deps/build/rclone
+          bash deps/build_rclone_android.sh
+
+      - name: Verify AAR
+        run: |
+          set -euo pipefail
+          test -s deps/build/rclone/rclone.aar || { echo "::error::rclone.aar missing or empty"; exit 1; }
+          unzip -l deps/build/rclone/rclone.aar | tail -n 3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rclone-aar
+          path: deps/build/rclone/rclone.aar
+          # Build output, not a release asset: keep the window short.
+          retention-days: 7
+          if-no-files-found: error
+
+  build:
+    name: build apk
+    needs: rclone-aar
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # NOTE: ${{ env.X }} only sees variables declared in this workflow's env
+      # block, not the runner's own ANDROID_HOME - resolving it through a step
+      # output is what makes this cache actually hit.
+      - name: Resolve SDK path
+        id: sdk
+        run: echo "home=$ANDROID_HOME" >> "$GITHUB_OUTPUT"
+
+      - name: Cache NDK
+        id: ndk
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.sdk.outputs.home }}/ndk/${{ env.NDK_VERSION }}
+          key: ndk-${{ runner.os }}-${{ env.NDK_VERSION }}
+
+      - name: Install SDK pieces
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
+          test -n "$SDKMANAGER" || { echo "::error::no sdkmanager under $ANDROID_HOME"; exit 1; }
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          # Install only what is genuinely absent; a no-op sdkmanager call still
+          # costs a network round trip.
+          have() { "$SDKMANAGER" --list_installed 2>/dev/null | grep -q "$1"; }
+          for p in "ndk;$NDK_VERSION" "platforms;android-$COMPILE_SDK" "build-tools;$BUILD_TOOLS"; do
+            if have "$p"; then echo "present: $p"; else echo "installing: $p"; "$SDKMANAGER" --install "$p"; fi
+          done
+
+      # app/libs/rclone.aar is intentionally not in git (a 15 MB binary does not
+      # belong in a repo); it comes from the AAR job.
+      - uses: actions/download-artifact@v4
+        with:
+          name: rclone-aar
+          path: src/android/app/libs
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # PRs read the cache, pushes write it. Read-only on every non-main ref
+          # meant this branch never warmed its own cache, so every run paid the
+          # full 4 minutes of compilation.
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      # Gradle's build cache is task-level: touch one file and compileKotlin
+      # re-runs entirely. The Kotlin compiler's own incremental state lives in
+      # app/build/kotlin, so carrying it across runs turns a one-file change
+      # into a ~40 s recompile instead of 224 s. Restore always takes the most
+      # recent state; the run id keeps the key unique so it is written every time.
+      - name: Restore Kotlin incremental state
+        uses: actions/cache@v4
+        with:
+          path: src/android/app/build/kotlin
+          key: kotlin-state-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            kotlin-state-${{ runner.os }}-
+
+      # One invocation, not compile-then-assemble: two Gradle runs pay the
+      # configuration phase twice and, worse, the earlier split had the APK job
+      # recompile everything on a fresh runner (measured: 424 s).
+      - name: Build debug APK
+        working-directory: src/android
+        run: |
+          ./gradlew :app:assembleGithubDebug \
+            --console=plain --max-workers=4 --build-cache \
+            -Dorg.gradle.caching=true \
+            --configuration-cache \
+            -Dorg.gradle.configuration-cache.problems=warn \
+            -Dorg.gradle.vfs.watch=true \
+            "-Dorg.gradle.jvmargs=$JVM_ARGS" \
+            "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openminis-github-debug
+          path: src/android/app/build/outputs/apk/github/debug/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
+  test:
+    name: tests (${{ matrix.name }})
+    needs: rclone-aar
+    runs-on: ubuntu-latest
+    # Sharded: 708 test classes serial took over 20 minutes and never finished,
+    # so the suite is split by package across parallel runners. Each shard has
+    # its own ceiling, which also makes a hanging test identifiable instead of
+    # one job silently eating the whole budget.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: chat
+            tests: com.openminis.app.ui.chat.*
+          - name: provider-data
+            tests: com.openminis.app.provider.* com.openminis.app.data.*
+          - name: backup-sandbox
+            tests: com.openminis.app.backup.* com.openminis.app.sandbox.*
+          - name: agent-speech
+            tests: com.openminis.app.agent.* com.openminis.app.speech.* com.openminis.app.service.* com.openminis.app.scheduled.*
+          - name: platform
+            tests: com.openminis.app.auth.* com.openminis.app.network.* com.openminis.app.browser.* com.openminis.app.config.* com.openminis.app.tools.* com.openminis.app.quota.* com.openminis.app.mcp.*
+          - name: rest
+            tests: >-
+              com.openminis.app.ui.settings.* com.openminis.app.ui.sessions.*
+              com.openminis.app.ui.components.* com.openminis.app.ui.sandbox.*
+              com.openminis.app.ui.markdown.* com.openminis.app.ui.terminal.*
+              com.openminis.app.ui.navigation.* com.openminis.app.ui.webview.*
+              com.openminis.app.ui.theme.* com.openminis.app.ui.onboarding.*
+              com.openminis.app.ui.browser.* com.openminis.app.imagerepro.*
+              com.openminis.app.diagnostics.* com.openminis.app.ctx.*
+              com.openminis.app.share.* com.openminis.app.crash.*
+              com.openminis.app.offload.* com.openminis.app.notification.*
+              com.openminis.app.logging.* com.openminis.app.debug.*
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install SDK pieces
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(ls -1 "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-$COMPILE_SDK" "build-tools;$BUILD_TOOLS"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rclone-aar
+          path: src/android/app/libs
+
+      # Robolectric downloads an android-all jar (~100 MB) per SDK level into
+      # ~/.m2, which setup-gradle does not cache. Saves it on every shard.
+      - name: Cache Robolectric jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('src/android/app/build.gradle.kts') }}
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Run shard
+        working-directory: src/android
+        run: |
+          set -euo pipefail
+          ARGS=""
+          for t in ${{ matrix.tests }}; do ARGS="$ARGS --tests $t"; done
+          ./gradlew :app:testGithubDebugUnitTest \
+            --console=plain --max-workers=4 --build-cache \
+            -PtestForks=1 $ARGS \
+            -Dorg.gradle.caching=true \
+            "-Dorg.gradle.jvmargs=$JVM_ARGS" \
+            "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
+
+      - name: Test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-${{ matrix.name }}
+          path: src/android/app/build/reports/tests/
+          retention-days: 7
+          if-no-files-found: ignore
