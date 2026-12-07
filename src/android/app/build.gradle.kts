@@ -507,3 +507,11 @@ dependencies {
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     androidTestImplementation("junit:junit:4.13.2")
 }
+
+// Unit tests default to one fork: many of the 700-odd tests touch shared
+// on-disk state and the default keeps local runs predictable. CI passes
+// -PtestForks=N to fan them out; measured on a 4-core runner, 4 forks cut the
+// suite from tens of minutes to roughly the compile time.
+tasks.withType<Test>().configureEach {
+    maxParallelForks = (project.findProperty("testForks") as String?)?.toInt() ?: 1
+}

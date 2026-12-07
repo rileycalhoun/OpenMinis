@@ -232,6 +232,14 @@ jobs:
         with:
           name: rclone-aar
           path: src/android/app/libs
+      # Robolectric downloads an android-all jar (~100 MB) per SDK level it is
+      # asked for, into ~/.m2, which setup-gradle does not cache.
+      - name: Cache Robolectric jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('src/android/app/build.gradle.kts') }}
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
@@ -240,6 +248,7 @@ jobs:
         run: |
           ./gradlew :app:testGithubDebugUnitTest \
             --console=plain --max-workers=4 --build-cache \
+            -PtestForks=4 \
             -Dorg.gradle.caching=true \
             "-Dorg.gradle.jvmargs=$JVM_ARGS" \
             "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
