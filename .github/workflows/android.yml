@@ -34,6 +34,13 @@ env:
   NDK_VERSION: '27.0.12077973'
   COMPILE_SDK: '36'
   BUILD_TOOLS: '34.0.0'
+  # The project's gradle.properties asks for -Xmx2g, which is enough for the
+  # Gradle daemon but not for the Kotlin daemon: it gets its own 512 MB default
+  # and dies with "OutOfMemoryError: GC overhead limit exceeded" inside
+  # "IR lowering". Set here rather than in the repo so local builds are
+  # unchanged. Runners have 4 cores / 16 GB.
+  JVM_ARGS: '-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8'
+  KOTLIN_DAEMON_ARGS: '-Xmx4g'
 
 jobs:
   rclone-aar:
@@ -151,15 +158,15 @@ jobs:
 
       - name: Type-check
         working-directory: src/android
-        run: ./gradlew :app:compileGithubDebugKotlin --console=plain
+        run: ./gradlew :app:compileGithubDebugKotlin --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
 
       - name: Unit tests
         working-directory: src/android
-        run: ./gradlew :app:testGithubDebugUnitTest --console=plain
+        run: ./gradlew :app:testGithubDebugUnitTest --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
 
       - name: Assemble
         working-directory: src/android
-        run: ./gradlew :app:assembleGithubDebug --console=plain
+        run: ./gradlew :app:assembleGithubDebug --console=plain --max-workers=4 "-Dorg.gradle.jvmargs=$JVM_ARGS" "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
