@@ -201,6 +201,9 @@ class NetworkCoverageTest {
             "mcp/oauth/MCPOAuthController.kt", "ui/settings/MCPIntegrationsScreen.kt",
             // The module itself.
             "network/NetworkHttp.kt", "network/NetworkUrlRequest.kt",
+            // Remote sandbox commands: routed through NetworkHttp so the
+            // Settings > Network default applies to the tailnet hop.
+            "sandbox/backend/RemoteSandboxBackend.kt",
         )
         val directByDecision = setOf(
             "ui/sandbox/MirrorSettingsScreen.kt", // mirror speed test measures this network itself

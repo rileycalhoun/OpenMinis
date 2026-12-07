@@ -281,7 +281,7 @@ jobs:
           for t in ${{ matrix.tests }}; do ARGS="$ARGS --tests $t"; done
           ./gradlew :app:testGithubDebugUnitTest \
             --console=plain --max-workers=4 --build-cache \
-            -PtestForks=2 $ARGS \
+            -PtestForks=1 $ARGS \
             -Dorg.gradle.caching=true \
             "-Dorg.gradle.jvmargs=$JVM_ARGS" \
             "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
