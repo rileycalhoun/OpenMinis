@@ -321,13 +321,14 @@ jobs:
             "-Dorg.gradle.jvmargs=$JVM_ARGS" \
             "-Dkotlin.daemon.jvmargs=$KOTLIN_DAEMON_ARGS"
 
-      # The raw job log is long enough that the failing test names get scrolled
-      # out of reach when read through an API. The JUnit XML is the truth; put a
-      # compact version where it is cheap to read.
+      # The job log is long enough that failing test names scroll out of reach
+      # when read through the API, and the summary is not exposed there either.
+      # Annotations ARE: they come back from the check-run endpoint as small
+      # JSON, so each failure is also emitted as an ::error:: annotation.
       - name: Failure summary
         if: always()
         run: |
-          python3 - <<'PYEOF' >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PYEOF' > /tmp/fails.md
           import glob, xml.etree.ElementTree as ET
           rows = []
           for f in glob.glob("src/android/app/build/test-results/testGithubDebugUnitTest/*.xml"):
@@ -336,19 +337,30 @@ jobs:
               except Exception:
                   continue
               for tc in root.iter("testcase"):
-                  for fail in tc.findall("failure") + tc.findall("error"):
-                      msg = (fail.get("message") or "").strip().replace("\n", " ")[:180]
-                      rows.append(f"| `{tc.get('classname')}` | `{tc.get('name')}` | {msg} |")
+                  for fail in list(tc.findall("failure")) + list(tc.findall("error")):
+                      msg = (fail.get("message") or "").strip().replace("\n", " ")[:200]
+                      rows.append((tc.get("classname") or "", tc.get("name") or "", msg))
           if rows:
               print("### Failing tests")
               print("| class | test | message |")
               print("|---|---|---|")
-              print("\n".join(rows[:80]))
+              for c, n, m in rows[:80]:
+                  print(f"| `{c}` | `{n}` | {m} |")
               if len(rows) > 80:
                   print(f"\n({len(rows) - 80} more)")
           else:
               print("### No failing tests")
+          with open("/tmp/fails.raw", "w") as out:
+              for c, n, m in rows:
+                  out.write(f"{c} > {n} :: {m}\n")
           PYEOF
+          cat /tmp/fails.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -f /tmp/fails.raw ]; then
+            head -12 /tmp/fails.raw | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            echo "total failures: $(wc -l < /tmp/fails.raw)"
+          fi
 
       - name: Test report
         if: always()
