@@ -143,7 +143,7 @@ class ThinkingWireGoldenSnapshotTest {
                 )
             }
         }
-        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val body = JSONObject(_req(server).body.readUtf8())
         val present = watched.filter { body.has(it) }.sorted()
         return present.joinToString(",", "{", "}") { "$it:${canonical(body.get(it))}" }
     }
@@ -379,4 +379,10 @@ deepseek-v4-on-openrouter/MAX -> {reasoning:{effort:"max"}}
 deepseek-v4-on-openrouter/ULTRA -> {reasoning:{effort:"max"}}
         """.trimIndent()
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

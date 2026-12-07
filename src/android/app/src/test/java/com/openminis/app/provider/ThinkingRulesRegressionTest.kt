@@ -119,7 +119,7 @@ class ThinkingRulesRegressionTest {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     /** Every key anywhere in the body that could carry a thinking control. */
@@ -222,7 +222,7 @@ class ThinkingRulesRegressionTest {
                     )
                 }
             }
-            val body = JSONObject(server.takeRequest().body.readUtf8())
+            val body = JSONObject(_req(server).body.readUtf8())
             assertFalse(
                 "Responses-path Mistral must not carry `reasoning` at level=$level (422 extra_forbidden): $body",
                 body.has("reasoning"),
@@ -263,7 +263,7 @@ class ThinkingRulesRegressionTest {
                 )
             }
         }
-        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val body = JSONObject(_req(server).body.readUtf8())
         assertTrue(
             "a non-Mistral Responses provider must still get reasoning — the gate must be vendor-specific: $body",
             body.has("reasoning"),
@@ -917,7 +917,7 @@ class ThinkingRulesRegressionTest {
                     provider.sendMessageClamped(plainHistory(), null, 4096, null, emptyList(), emptyList(), ThinkingLevel.HIGH)
                 }
             }
-            val wire = JSONObject(server.takeRequest().body.readUtf8())
+            val wire = JSONObject(_req(server).body.readUtf8())
             assertEquals("enabled", wire.getJSONObject("thinking").getString("type"))
         } finally {
             ThinkingRuleResolver.setAllCustomRules(emptyMap())
@@ -1109,4 +1109,10 @@ class ThinkingRulesRegressionTest {
             src.contains("return ruleTop ?: ThinkingLevel.XHIGH"),
         )
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }
