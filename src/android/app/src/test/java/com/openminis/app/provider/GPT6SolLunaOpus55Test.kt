@@ -147,7 +147,7 @@ class GPT6SolLunaOpus55Test {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun effortOf(body: JSONObject): String? =
@@ -209,7 +209,7 @@ class GPT6SolLunaOpus55Test {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     @Test
@@ -254,4 +254,10 @@ class GPT6SolLunaOpus55Test {
         // 4.6+ reject it; parseClaudeVersion already covers major=5.
         assertTrue(AnthropicProvider.modelRejectsTemperature("claude-opus-5-5"))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

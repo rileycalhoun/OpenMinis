@@ -84,7 +84,7 @@ class GPT6AstraReasoningTest {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun effortOf(body: JSONObject): String? =
@@ -236,4 +236,10 @@ class GPT6AstraReasoningTest {
             effortOf(body),
         )
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

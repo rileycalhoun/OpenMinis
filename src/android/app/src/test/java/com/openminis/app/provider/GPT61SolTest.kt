@@ -89,7 +89,7 @@ class GPT61SolTest {
                 )
             }
         }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     @Test
@@ -117,4 +117,10 @@ class GPT61SolTest {
         assertTrue(src.contains("ThinkingRule.Scope.ModelPattern(\"gpt-6*\")"))
         assertTrue(src.contains("lid.startsWith(\"gpt-6\")"))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

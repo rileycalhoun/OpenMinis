@@ -45,7 +45,7 @@ class GeminiUnsignedNarrationTest {
                 .setBody("""{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}"""),
         )
         runBlocking { gemini3().sendMessage(history, "sys", 512) }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun parts(body: JSONObject, content: Int): JSONArray =
@@ -147,4 +147,10 @@ class GeminiUnsignedNarrationTest {
         assertTrue(parts(b, 1).getJSONObject(0).has("functionCall"))
         assertTrue(parts(b, 2).getJSONObject(0).has("functionResponse"))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }

@@ -141,7 +141,7 @@ class GeminiProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 100)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         assertTrue(request.path!!.contains("key=test-key"))
         assertTrue(request.path!!.contains("generateContent"))
     }
@@ -159,7 +159,7 @@ class GeminiProviderTest {
             null, 100,
         )
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         val contents = body.getJSONArray("contents")
         assertEquals("user", contents.getJSONObject(0).getString("role"))
@@ -173,7 +173,7 @@ class GeminiProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), "Be concise", 100)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         val sysInstruction = body.getJSONObject("systemInstruction")
         val text = sysInstruction.getJSONArray("parts").getJSONObject(0).getString("text")
@@ -186,7 +186,7 @@ class GeminiProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 100)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         assertTrue(!body.has("systemInstruction"))
     }
@@ -197,7 +197,7 @@ class GeminiProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 100, temperature = 0.9)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         val config = body.getJSONObject("generationConfig")
         assertEquals(0.9, config.getDouble("temperature"), 0.001)
@@ -210,7 +210,7 @@ class GeminiProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "test")), null, 100, temperature = null)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         val config = body.getJSONObject("generationConfig")
         assertTrue(!config.has("temperature"))
@@ -228,7 +228,7 @@ class GeminiProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "")), null, 100)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         val parts = body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
         assertTrue("parts must not be empty", parts.length() > 0)
@@ -242,7 +242,7 @@ class GeminiProviderTest {
 
         provider.sendMessage(listOf(LLMMessage(LLMMessage.Role.USER, "hello world")), null, 100)
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         val text = body.getJSONArray("contents").getJSONObject(0)
             .getJSONArray("parts").getJSONObject(0).getString("text")
@@ -336,7 +336,7 @@ class GeminiProviderTest {
 
         provider.streamMessage(listOf(LLMMessage(LLMMessage.Role.USER, "Hi")), null, 1024, temperature = 0.3).toList()
 
-        val request = server.takeRequest()
+        val request = _req(server)
         val body = JSONObject(request.body.readUtf8())
         assertEquals(0.3, body.getJSONObject("generationConfig").getDouble("temperature"), 0.001)
         assertTrue(request.path!!.contains("streamGenerateContent"))
@@ -427,7 +427,7 @@ class GeminiProviderTest {
     private fun capturedBody(p: GeminiProvider, history: List<LLMMessage>, level: ThinkingLevel = ThinkingLevel.OFF): JSONObject {
         server.enqueue(okJson())
         runBlocking { p.sendMessage(history, "Be brief", 512, thinkingLevel = level) }
-        return JSONObject(server.takeRequest().body.readUtf8())
+        return JSONObject(_req(server).body.readUtf8())
     }
 
     private fun partKinds(parts: org.json.JSONArray): List<String> = (0 until parts.length()).map { i ->
@@ -454,7 +454,7 @@ class GeminiProviderTest {
         }
         server.enqueue(MockResponse().setBody(sse).setHeader("Content-Type", "text/event-stream"))
         val chunks = p.streamMessage(listOf(LLMMessage(LLMMessage.Role.USER, "go")), null, 512).toList()
-        server.takeRequest()
+        _req(server)
         val complete = chunks.filterIsInstance<LLMStreamChunk.ToolCallComplete>().single()
         assertEquals("subagent_task", complete.name)
         assertEquals("a", complete.args.getString("task"))
@@ -656,5 +656,10 @@ class GeminiProviderTest {
         assertNull("an early chunk reports no cache", usages.first().cacheReadInputTokens)
         assertEquals("…and the full prompt as input", 49016, usages.first().inputTokens)
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
 
 }

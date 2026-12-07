@@ -100,7 +100,7 @@ class GeminiToolFieldNamingTest {
             tools = tools(),
         ).toList()
 
-        assertCamelCaseToolWrapper(JSONObject(server.takeRequest().body.readUtf8()))
+        assertCamelCaseToolWrapper(JSONObject(_req(server).body.readUtf8()))
     }
 
     @Test
@@ -120,7 +120,7 @@ class GeminiToolFieldNamingTest {
             tools = tools(),
         )
 
-        assertCamelCaseToolWrapper(JSONObject(server.takeRequest().body.readUtf8()))
+        assertCamelCaseToolWrapper(JSONObject(_req(server).body.readUtf8()))
     }
 
     @Test
@@ -142,8 +142,14 @@ class GeminiToolFieldNamingTest {
             maxTokens = 1024,
         )
 
-        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val body = JSONObject(_req(server).body.readUtf8())
         assertFalse("no tools key on a toolless turn: $body", body.has("tools"))
         assertFalse("no toolConfig key on a toolless turn: $body", body.has("toolConfig"))
     }
+
+// Bounded so a missing request fails the test instead of hanging the JVM.
+private fun _req(server: okhttp3.mockwebserver.MockWebServer) =
+    server.takeRequest(10, java.util.concurrent.TimeUnit.SECONDS)
+        ?: error("no request reached MockWebServer within 10s")
+
 }
